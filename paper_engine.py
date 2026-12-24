@@ -1,9 +1,10 @@
-"""Local-only paper execution engine. Never connects to Kalshi or submits orders."""
+"""Local-only paper engine. It never calls Kalshi order endpoints."""
 import json
 import os
 import sqlite3
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 DB_PATH = os.environ.get("PAPER_DB_PATH", "paper_trades.sqlite3")
 MAX_TRADE_COST_CENTS = 50
@@ -29,66 +30,102 @@ class PaperEngine:
             )""")
 
     def _db(self):
-        return sqlite3.connect(self.db_path)
+        db = sqlite3.connect(self.db_path, timeout=10)
+        db.row_factory = sqlite3.Row
+        return db
+
+    def _today_start(self, now):
+        return now - (now % 86400)
 
     def place(self, order: PaperOrder):
-        if not order.ticker or len(order.ticker) > 100:
+        if not isinstance(order.ticker, str) or not order.ticker.strip() or len(order.ticker) > 100:
             raise ValueError("Invalid ticker")
+        ticker = order.ticker.strip()
         if order.side not in ("yes", "no"):
             raise ValueError("Side must be yes or no")
-        if not isinstance(order.price_cents, int) or not 1 <= order.price_cents <= 99:
+        if type(order.price_cents) is not int or not 1 <= order.price_cents <= 99:
             raise ValueError("Price must be an integer from 1 to 99 cents")
-        if not isinstance(order.quantity, int) or not 1 <= order.quantity <= 50:
+        if type(order.quantity) is not int or not 1 <= order.quantity <= 50:
             raise ValueError("Quantity must be an integer from 1 to 50")
         cost = order.price_cents * order.quantity
         if cost > MAX_TRADE_COST_CENTS:
-            raise ValueError("Paper trade exceeds 50-cent cost cap")
+            raise ValueError("Paper trade exceeds the 50-cent total-cost cap")
         now = int(time.time())
+        today_start = self._today_start(now)
         with self._db() as db:
-            today_start = now - (now % 86400)
-            daily = db.execute(
-                "SELECT COALESCE(SUM(pnl_cents),0) FROM trades WHERE created_at >= ?",
-                (today_start,)
-            ).fetchone()[0]
-            if daily <= -MAX_DAILY_LOSS_CENTS:
-                raise ValueError("Daily paper-loss stop reached")
             existing = db.execute(
-                "SELECT 1 FROM trades WHERE ticker=? AND settled=0 LIMIT 1",
-                (order.ticker,)
+                "SELECT 1 FROM trades WHERE ticker=? AND settled=0 LIMIT 1", (ticker,)
             ).fetchone()
             if existing:
                 raise ValueError("An unsettled paper position already exists for this ticker")
-            db.execute(
+            daily = db.execute(
+                """SELECT COALESCE(SUM(CASE WHEN settled=1 THEN pnl_cents ELSE 0 END),0) AS realized,
+                          COALESCE(SUM(CASE WHEN settled=0 THEN cost_cents ELSE 0 END),0) AS open_risk
+                   FROM trades WHERE created_at >= ?""", (today_start,)
+            ).fetchone()
+            worst_case_after = int(daily["realized"]) - int(daily["open_risk"]) - cost
+            if worst_case_after < -MAX_DAILY_LOSS_CENTS:
+                raise ValueError("Trade blocked: it could put today's paper loss beyond the $2.00 daily cap")
+            cur = db.execute(
                 "INSERT INTO trades(ticker,side,price_cents,quantity,cost_cents,created_at) VALUES(?,?,?,?,?,?)",
-                (order.ticker, order.side, order.price_cents, order.quantity, cost, now)
+                (ticker, order.side, order.price_cents, order.quantity, cost, now)
             )
-        return {"status":"paper_filled","ticker":order.ticker,"side":order.side,
-                "quantity":order.quantity,"cost_cents":cost,"real_order_sent":False}
+            trade_id = cur.lastrowid
+        return {"status":"paper_filled","id":trade_id,"ticker":ticker,"side":order.side,
+                "quantity":order.quantity,"price_cents":order.price_cents,
+                "cost_cents":cost,"real_order_sent":False}
 
     def settle(self, ticker, outcome):
         if outcome not in ("yes", "no"):
             raise ValueError("Outcome must be yes or no")
         with self._db() as db:
             row = db.execute(
-                "SELECT id,side,price_cents,quantity FROM trades WHERE ticker=? AND settled=0",
+                "SELECT id,side,price_cents,quantity FROM trades WHERE ticker=? AND settled=0 ORDER BY id LIMIT 1",
                 (ticker,)
             ).fetchone()
             if not row:
                 raise ValueError("No unsettled paper position found")
-            trade_id, side, price, qty = row
-            won = side == outcome
-            pnl = (100 - price) * qty if won else -price * qty
-            db.execute("UPDATE trades SET settled=1,pnl_cents=? WHERE id=?", (pnl,trade_id))
+            won = row["side"] == outcome
+            pnl = (100 - row["price_cents"]) * row["quantity"] if won else -row["price_cents"] * row["quantity"]
+            db.execute("UPDATE trades SET settled=1,pnl_cents=? WHERE id=?", (pnl,row["id"]))
         return {"ticker":ticker,"pnl_cents":pnl,"settled":True,"real_order_sent":False}
 
     def status(self):
+        now = int(time.time())
+        start = self._today_start(now)
         with self._db() as db:
-            total, open_count = db.execute(
-                "SELECT COUNT(*), COALESCE(SUM(CASE WHEN settled=0 THEN 1 ELSE 0 END),0) FROM trades"
+            total = db.execute("SELECT COUNT(*) AS n FROM trades").fetchone()["n"]
+            opened = db.execute("SELECT COUNT(*) AS n FROM trades WHERE settled=0").fetchone()["n"]
+            all_pnl = db.execute("SELECT COALESCE(SUM(pnl_cents),0) AS n FROM trades WHERE settled=1").fetchone()["n"]
+            daily = db.execute(
+                """SELECT COALESCE(SUM(CASE WHEN settled=1 THEN pnl_cents ELSE 0 END),0) AS realized,
+                          COALESCE(SUM(CASE WHEN settled=0 THEN cost_cents ELSE 0 END),0) AS open_risk
+                   FROM trades WHERE created_at >= ?""", (start,)
             ).fetchone()
-            pnl = db.execute("SELECT COALESCE(SUM(pnl_cents),0) FROM trades").fetchone()[0]
-        return {"paper_trades":total,"open_positions":open_count,"real_order_sent":False,
-                "real_trading_enabled":False,"realized_pnl_cents":pnl}
+            history = db.execute(
+                "SELECT id,ticker,side,price_cents,quantity,cost_cents,created_at,settled,pnl_cents FROM trades ORDER BY id DESC LIMIT 50"
+            ).fetchall()
+        realized_today = int(daily["realized"])
+        open_risk = int(daily["open_risk"])
+        worst_case = realized_today - open_risk
+        return {
+            "paper_trades":total,"open_positions":opened,
+            "realized_pnl_cents":int(all_pnl),
+            "daily_realized_pnl_cents":realized_today,
+            "daily_open_risk_cents":open_risk,
+            "daily_worst_case_pnl_cents":worst_case,
+            "daily_loss_cap_cents":MAX_DAILY_LOSS_CENTS,
+            "daily_stop_active":worst_case <= -MAX_DAILY_LOSS_CENTS,
+            "max_trade_cost_cents":MAX_TRADE_COST_CENTS,
+            "real_order_sent":False,"real_trading_enabled":False,
+            "history":[{
+                "id":r["id"],"ticker":r["ticker"],"side":r["side"],
+                "price_cents":r["price_cents"],"quantity":r["quantity"],
+                "cost_cents":r["cost_cents"],
+                "created_at":datetime.fromtimestamp(r["created_at"],timezone.utc).isoformat(),
+                "settled":bool(r["settled"]),"pnl_cents":r["pnl_cents"]
+            } for r in history]
+        }
 
 if __name__ == "__main__":
     print(json.dumps(PaperEngine().status(), indent=2))

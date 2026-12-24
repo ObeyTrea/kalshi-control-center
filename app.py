@@ -24,7 +24,7 @@ def kalshi_private_get(path):
         raise RuntimeError("Kalshi API credentials are not configured")
     private_key = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
     timestamp = str(int(time.time() * 1000))
-    signed_path = path.split("?", 1)[0]
+    signed_path = "/trade-api/v2" + path.split("?", 1)[0]
     message = (timestamp + "GET" + signed_path).encode("utf-8")
     if isinstance(private_key, ed25519.Ed25519PrivateKey):
         signature = private_key.sign(message)

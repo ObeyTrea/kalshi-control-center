@@ -9,10 +9,45 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 from decimal import Decimal, InvalidOperation
 from paper_engine import PaperEngine, PaperOrder
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, ed25519
 
 API_BASE = "https://external-api.kalshi.com/trade-api/v2"
 PAPER = PaperEngine()
 RATE = {}
+
+
+def kalshi_private_get(path):
+    key_id = os.environ.get("KALSHI_API_KEY_ID", "").strip()
+    pem = os.environ.get("KALSHI_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+    if not key_id or not pem:
+        raise RuntimeError("Kalshi API credentials are not configured")
+    private_key = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
+    timestamp = str(int(time.time() * 1000))
+    signed_path = path.split("?", 1)[0]
+    message = (timestamp + "GET" + signed_path).encode("utf-8")
+    if isinstance(private_key, ed25519.Ed25519PrivateKey):
+        signature = private_key.sign(message)
+    else:
+        signature = private_key.sign(message, padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=hashes.SHA256().digest_size), hashes.SHA256())
+    headers = {"KALSHI-ACCESS-KEY": key_id, "KALSHI-ACCESS-TIMESTAMP": timestamp, "KALSHI-ACCESS-SIGNATURE": base64.b64encode(signature).decode("ascii"), "Accept": "application/json", "User-Agent": "Kalshi-Control-Center/1.0"}
+    request = urllib.request.Request(API_BASE + path, headers=headers, method="GET")
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+def private_account_snapshot():
+    if not os.environ.get("KALSHI_API_KEY_ID") or not os.environ.get("KALSHI_PRIVATE_KEY"):
+        return {"configured": False, "authenticated": False, "message": "Add your read-only Kalshi API Key ID and private key in Render Environment to connect."}
+    try:
+        balance = kalshi_private_get("/portfolio/balance")
+        positions = kalshi_private_get("/portfolio/positions?count_filter=position")
+        return {"configured": True, "authenticated": True, "balance": balance, "positions": positions.get("market_positions", positions.get("positions", [])), "message": "Authenticated read-only account connection is working."}
+    except urllib.error.HTTPError as exc:
+        print("kalshi_auth_http_error", exc.code)
+        return {"configured": True, "authenticated": False, "message": "Kalshi rejected the account request. Check that the Key ID and private key match, the key is for production, and it has read permissions."}
+    except Exception as exc:
+        print("kalshi_auth_error", type(exc).__name__)
+        return {"configured": True, "authenticated": False, "message": "Account connection failed. Check the private key format and Render environment settings."}
 
 def get_open_markets():
     query = urllib.parse.urlencode({"limit": 100, "status": "open"})
@@ -136,6 +171,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json_response(502, {"error": "Kalshi public market feed unavailable"})
         if self.path == "/api/paper/status":
             return self.json_response(200, PAPER.status())
+        if self.path == "/api/account/status":
+            return self.json_response(200, private_account_snapshot())
         if self.path not in ("/", "/index.html"):
             return self.send(404, "Not found")
 
@@ -162,6 +199,7 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <p id="feed">Connecting to Kalshi…</p>
 <p><strong>Real-money trading: DISABLED.</strong> This application does not send orders to Kalshi.</p>
 <p class="muted">Public market reads require no API key. Signals below describe observable spread/liquidity only; they are not forecasts or trade recommendations.</p></div>
+<div class="card"><h2>Kalshi account connection · read-only</h2><p id="accountStatus" class="muted">Checking configuration…</p><div class="grid"><div class="metric">Available balance<b id="accountBalance">—</b></div><div class="metric">Open positions<b id="accountPositions">—</b></div></div><p class="muted">Uses signed Kalshi API requests. No order, transfer, or account-write calls are included.</p></div>
 <div class="card"><h2>Paper risk controls</h2><div class="grid">
 <div class="metric">Max cost per paper trade<b>$0.50</b></div>
 <div class="metric">Daily loss limit<b>$2.00</b></div>
@@ -188,6 +226,61 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cents=n=>(Number(n)/100).toLocaleString(undefined,{style:'currency',currency:'USD'});
+async function loadAccount(){try{const r=await fetch('/api/account/status');const d=await r.json();$('accountStatus').textContent=d.message;if(!d.authenticated){$('accountBalance').textContent='Not connected';$('accountPositions').textContent='—';return;}const b=d.balance||{};const val=b.balance_dollars??(b.balance!=null?(Number(b.balance)/100).toFixed(2):null);$('accountBalance').textContent=val==null?'—':' try{const r=await fetch('/api/markets');if(!r.ok)throw Error();const d=await r.json();
+ $('feed').textContent='Connected to Kalshi production public market data · '+d.markets.length+' open markets.';
+ $('markets').innerHTML=d.markets.map(m=>'<tr><td><b>'+esc(m.title)+'</b><br><small><code>'+esc(m.ticker)+'</code></small></td><td>'+esc(m.yes_bid)+'</td><td>'+esc(m.yes_ask)+'</td><td>'+esc(m.last)+'</td><td>'+esc(m.volume)+'</td><td><b>'+esc(m.signal)+'</b><br><small>'+esc(m.reason)+'</small></td></tr>').join('')||'<tr><td colspan="6">No open markets returned.</td></tr>';
+ }catch(e){$('feed').textContent='Market feed unavailable. Refresh shortly or check service logs.';$('markets').innerHTML='<tr><td colspan="6">Unable to load public markets.</td></tr>';}
+}
+async function loadPaper(){
+ const r=await fetch('/api/paper/status');const d=await r.json();
+ $('open').textContent=d.open_positions;$('worst').textContent=cents(d.daily_worst_case_pnl_cents);
+ $('history').innerHTML=d.history.map(t=>'<tr><td><code>'+esc(t.ticker)+'</code></td><td>'+esc(t.side.toUpperCase())+'</td><td>'+t.price_cents+'¢</td><td>'+t.quantity+'</td><td>'+cents(t.cost_cents)+'</td><td>'+(t.settled?'Settled':'Open')+'</td><td>'+(t.settled?cents(t.pnl_cents):'—')+'</td></tr>').join('')||'<tr><td colspan="7">No paper trades recorded.</td></tr>';
+}
+$('trade').addEventListener('submit',async e=>{e.preventDefault();const msg=$('tradeMsg');msg.textContent='Saving…';
+ try{const r=await fetch('/api/paper/place',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('ticker').value,side:$('side').value,price_cents:Number($('price').value),quantity:Number($('qty').value)})});const d=await r.json();if(!r.ok)throw Error(d.error||'Trade rejected');msg.textContent='Paper trade recorded. Cost: '+cents(d.cost_cents)+'. No Kalshi order was sent.';msg.className='status ok';await loadPaper();}
+ catch(err){msg.textContent=err.message;msg.className='status bad';}
+});
+$('settle').addEventListener('submit',async e=>{e.preventDefault();const msg=$('settleMsg');msg.textContent='Settling…';
+ try{const r=await fetch('/api/paper/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('settleTicker').value,outcome:$('outcome').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Settlement rejected');msg.textContent='Paper result recorded. P/L: '+cents(d.pnl_cents)+'.';msg.className='status ok';await loadPaper();}
+ catch(err){msg.textContent=err.message;msg.className='status bad';}
+});
+async function refresh(){await Promise.all([loadMarkets(),loadPaper(),loadAccount()]);}
+refresh();setInterval(refresh,60000);
+</script></body></html>"""
+        self.send(200, page)
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        if not self.rate_ok():
+            return self.json_response(429, {"error":"Too many requests; wait one minute"})
+        try:
+            data = self.read_json()
+            if self.path == "/api/paper/place":
+                result = PAPER.place(PaperOrder(
+                    ticker=data.get("ticker"),
+                    side=data.get("side"),
+                    price_cents=data.get("price_cents"),
+                    quantity=data.get("quantity", 1)
+                ))
+                return self.json_response(201, result)
+            if self.path == "/api/paper/settle":
+                result = PAPER.settle(data.get("ticker"), data.get("outcome"))
+                return self.json_response(200, result)
+            return self.json_response(404, {"error":"Not found"})
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            return self.json_response(400, {"error":str(exc)})
+        except Exception as exc:
+            print("paper_action_error", type(exc).__name__, str(exc)[:250])
+            return self.json_response(500, {"error":"Paper ledger operation failed"})
+
+    def log_message(self, fmt, *args):
+        print("http", self.address_string(), fmt % args)
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "10000"))
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
++Number(val).toFixed(2);$('accountPositions').textContent=Array.isArray(d.positions)?d.positions.length:'—';}catch(e){$('accountStatus').textContent='Could not check Kalshi account connection.';}}
 async function loadMarkets(){
  try{const r=await fetch('/api/markets');if(!r.ok)throw Error();const d=await r.json();
  $('feed').textContent='Connected to Kalshi production public market data · '+d.markets.length+' open markets.';

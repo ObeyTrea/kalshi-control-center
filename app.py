@@ -226,9 +226,22 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cents=n=>(Number(n)/100).toLocaleString(undefined,{style:'currency',currency:'USD'});
-async function loadAccount(){try{const r=await fetch('/api/account/status');const d=await r.json();$('accountStatus').textContent=d.message;if(!d.authenticated){$('accountBalance').textContent='Not connected';$('accountPositions').textContent='—';return;}const b=d.balance||{};const val=b.balance_dollars??(b.balance!=null?(Number(b.balance)/100).toFixed(2):null);$('accountBalance').textContent=val==null?'—':' try{const r=await fetch('/api/markets');if(!r.ok)throw Error();const d=await r.json();
- $('feed').textContent='Connected to Kalshi production public market data · '+d.markets.length+' open markets.';
- $('markets').innerHTML=d.markets.map(m=>'<tr><td><b>'+esc(m.title)+'</b><br><small><code>'+esc(m.ticker)+'</code></small></td><td>'+esc(m.yes_bid)+'</td><td>'+esc(m.yes_ask)+'</td><td>'+esc(m.last)+'</td><td>'+esc(m.volume)+'</td><td><b>'+esc(m.signal)+'</b><br><small>'+esc(m.reason)+'</small></td></tr>').join('')||'<tr><td colspan="6">No open markets returned.</td></tr>';
+async function loadAccount(){
+ try{
+  const r=await fetch('/api/account/status');const d=await r.json();
+  $('accountStatus').textContent=d.message;
+  if(!d.authenticated){$('accountBalance').textContent='Not connected';$('accountPositions').textContent='—';return;}
+  const bal=d.balance||{};
+  const val=bal.balance_dollars??(bal.balance!=null?(Number(bal.balance)/100).toFixed(2):null);
+  $('accountBalance').textContent=val==null?'—':'$'+Number(val).toFixed(2);
+  $('accountPositions').textContent=Array.isArray(d.positions)?d.positions.length:'—';
+ }catch(e){$('accountStatus').textContent='Could not check Kalshi account connection.';}
+}
+async function loadMarkets(){
+ try{
+  const r=await fetch('/api/markets');if(!r.ok)throw Error();const d=await r.json();
+  $('feed').textContent='Connected to Kalshi production public market data · '+d.markets.length+' open markets.';
+  $('markets').innerHTML=d.markets.map(m=>'<tr><td><b>'+esc(m.title)+'</b><br><small><code>'+esc(m.ticker)+'</code></small></td><td>'+esc(m.yes_bid)+'</td><td>'+esc(m.yes_ask)+'</td><td>'+esc(m.last)+'</td><td>'+esc(m.volume)+'</td><td><b>'+esc(m.signal)+'</b><br><small>'+esc(m.reason)+'</small></td></tr>').join('')||'<tr><td colspan="6">No open markets returned.</td></tr>';
  }catch(e){$('feed').textContent='Market feed unavailable. Refresh shortly or check service logs.';$('markets').innerHTML='<tr><td colspan="6">Unable to load public markets.</td></tr>';}
 }
 async function loadPaper(){
@@ -245,62 +258,6 @@ $('settle').addEventListener('submit',async e=>{e.preventDefault();const msg=$('
  catch(err){msg.textContent=err.message;msg.className='status bad';}
 });
 async function refresh(){await Promise.all([loadMarkets(),loadPaper(),loadAccount()]);}
-refresh();setInterval(refresh,60000);
-</script></body></html>"""
-        self.send(200, page)
-
-    def do_POST(self):
-        if not self.authorized():
-            return
-        if not self.rate_ok():
-            return self.json_response(429, {"error":"Too many requests; wait one minute"})
-        try:
-            data = self.read_json()
-            if self.path == "/api/paper/place":
-                result = PAPER.place(PaperOrder(
-                    ticker=data.get("ticker"),
-                    side=data.get("side"),
-                    price_cents=data.get("price_cents"),
-                    quantity=data.get("quantity", 1)
-                ))
-                return self.json_response(201, result)
-            if self.path == "/api/paper/settle":
-                result = PAPER.settle(data.get("ticker"), data.get("outcome"))
-                return self.json_response(200, result)
-            return self.json_response(404, {"error":"Not found"})
-        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
-            return self.json_response(400, {"error":str(exc)})
-        except Exception as exc:
-            print("paper_action_error", type(exc).__name__, str(exc)[:250])
-            return self.json_response(500, {"error":"Paper ledger operation failed"})
-
-    def log_message(self, fmt, *args):
-        print("http", self.address_string(), fmt % args)
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "10000"))
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
-+Number(val).toFixed(2);$('accountPositions').textContent=Array.isArray(d.positions)?d.positions.length:'—';}catch(e){$('accountStatus').textContent='Could not check Kalshi account connection.';}}
-async function loadMarkets(){
- try{const r=await fetch('/api/markets');if(!r.ok)throw Error();const d=await r.json();
- $('feed').textContent='Connected to Kalshi production public market data · '+d.markets.length+' open markets.';
- $('markets').innerHTML=d.markets.map(m=>'<tr><td><b>'+esc(m.title)+'</b><br><small><code>'+esc(m.ticker)+'</code></small></td><td>'+esc(m.yes_bid)+'</td><td>'+esc(m.yes_ask)+'</td><td>'+esc(m.last)+'</td><td>'+esc(m.volume)+'</td><td><b>'+esc(m.signal)+'</b><br><small>'+esc(m.reason)+'</small></td></tr>').join('')||'<tr><td colspan="6">No open markets returned.</td></tr>';
- }catch(e){$('feed').textContent='Market feed unavailable. Refresh shortly or check service logs.';$('markets').innerHTML='<tr><td colspan="6">Unable to load public markets.</td></tr>';}
-}
-async function loadPaper(){
- const r=await fetch('/api/paper/status');const d=await r.json();
- $('open').textContent=d.open_positions;$('worst').textContent=cents(d.daily_worst_case_pnl_cents);
- $('history').innerHTML=d.history.map(t=>'<tr><td><code>'+esc(t.ticker)+'</code></td><td>'+esc(t.side.toUpperCase())+'</td><td>'+t.price_cents+'¢</td><td>'+t.quantity+'</td><td>'+cents(t.cost_cents)+'</td><td>'+(t.settled?'Settled':'Open')+'</td><td>'+(t.settled?cents(t.pnl_cents):'—')+'</td></tr>').join('')||'<tr><td colspan="7">No paper trades recorded.</td></tr>';
-}
-$('trade').addEventListener('submit',async e=>{e.preventDefault();const msg=$('tradeMsg');msg.textContent='Saving…';
- try{const r=await fetch('/api/paper/place',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('ticker').value,side:$('side').value,price_cents:Number($('price').value),quantity:Number($('qty').value)})});const d=await r.json();if(!r.ok)throw Error(d.error||'Trade rejected');msg.textContent='Paper trade recorded. Cost: '+cents(d.cost_cents)+'. No Kalshi order was sent.';msg.className='status ok';await loadPaper();}
- catch(err){msg.textContent=err.message;msg.className='status bad';}
-});
-$('settle').addEventListener('submit',async e=>{e.preventDefault();const msg=$('settleMsg');msg.textContent='Settling…';
- try{const r=await fetch('/api/paper/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('settleTicker').value,outcome:$('outcome').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Settlement rejected');msg.textContent='Paper result recorded. P/L: '+cents(d.pnl_cents)+'.';msg.className='status ok';await loadPaper();}
- catch(err){msg.textContent=err.message;msg.className='status bad';}
-});
-async function refresh(){await Promise.all([loadMarkets(),loadPaper()]);}
 refresh();setInterval(refresh,60000);
 </script></body></html>"""
         self.send(200, page)

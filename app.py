@@ -4,7 +4,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 
-HOST = "https://external-api.demo.kalshi.co/trade-api/v2"
+HOST = "https://external-api-read.demo.kalshi.co/trade-api/v2"
 
 def markets():
     req = urllib.request.Request(

@@ -1,16 +1,19 @@
 import json
 import os
+import time
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 from decimal import Decimal, InvalidOperation
+from paper_engine import PaperEngine, PaperOrder
 
-# Kalshi's dedicated production read host. Public market GETs need no API key.
 API_BASE = "https://external-api-read.kalshi.com/trade-api/v2"
+PAPER = PaperEngine()
+RATE = {}
 
 def get_open_markets():
-    query = urllib.parse.urlencode({"limit": 50, "status": "open"})
+    query = urllib.parse.urlencode({"limit": 100, "status": "open"})
     req = urllib.request.Request(
         API_BASE + "/markets?" + query,
         headers={"User-Agent": "Kalshi-Control-Center/1.0", "Accept": "application/json"}
@@ -19,26 +22,52 @@ def get_open_markets():
         payload = json.loads(response.read().decode("utf-8"))
     return payload.get("markets", [])
 
-def money(value):
+def dollars(value):
     if value is None or value == "":
-        return "—"
+        return None
     try:
-        return f"${Decimal(str(value)):.2f}"
+        return Decimal(str(value))
     except (InvalidOperation, ValueError):
-        return escape(str(value))
+        return None
 
-def market_row(market):
-    ticker = escape(str(market.get("ticker", "")))
-    title = escape(str(market.get("title") or market.get("subtitle") or "Untitled market"))
-    yes_bid = money(market.get("yes_bid_dollars"))
-    yes_ask = money(market.get("yes_ask_dollars"))
-    last = money(market.get("last_price_dollars"))
-    volume = escape(str(market.get("volume_fp") or market.get("volume") or "—"))
-    return f"<tr><td><code>{ticker}</code></td><td>{title}</td><td>{yes_bid}</td><td>{yes_ask}</td><td>{last}</td><td>{volume}</td></tr>"
+def price_display(value):
+    number = dollars(value)
+    return "—" if number is None else f"${number:.2f}"
+
+def signal_for(market):
+    bid = dollars(market.get("yes_bid_dollars"))
+    ask = dollars(market.get("yes_ask_dollars"))
+    if bid is None and market.get("yes_bid") is not None:
+        bid = Decimal(str(market["yes_bid"])) / 100
+    if ask is None and market.get("yes_ask") is not None:
+        ask = Decimal(str(market["yes_ask"])) / 100
+    if bid is None or ask is None or ask < bid:
+        return ("INSUFFICIENT DATA", "A valid YES bid and ask are not both available.")
+    spread = ask - bid
+    if spread <= Decimal("0.03"):
+        return ("TIGHT SPREAD", f"YES bid/ask spread is {spread:.2%}; this is a liquidity observation, not a direction prediction.")
+    return ("WIDE SPREAD", f"YES bid/ask spread is {spread:.2%}; wider spreads can increase execution costs.")
+
+def market_payload(markets):
+    result = []
+    for m in markets:
+        sig, why = signal_for(m)
+        result.append({
+            "ticker": str(m.get("ticker", "")),
+            "title": str(m.get("title") or m.get("subtitle") or "Untitled market"),
+            "status": str(m.get("status", "")),
+            "yes_bid": price_display(m.get("yes_bid_dollars") if m.get("yes_bid_dollars") is not None else (Decimal(str(m["yes_bid"]))/100 if m.get("yes_bid") is not None else None)),
+            "yes_ask": price_display(m.get("yes_ask_dollars") if m.get("yes_ask_dollars") is not None else (Decimal(str(m["yes_ask"]))/100 if m.get("yes_ask") is not None else None)),
+            "last": price_display(m.get("last_price_dollars") if m.get("last_price_dollars") is not None else (Decimal(str(m["last_price"]))/100 if m.get("last_price") is not None else None)),
+            "volume": str(m.get("volume_fp") or m.get("volume") or "—"),
+            "signal": sig,
+            "reason": why
+        })
+    return result
 
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, content, kind="text/html; charset=utf-8"):
-        body = content.encode("utf-8")
+        body = content.encode("utf-8") if isinstance(content, str) else content
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
@@ -49,54 +78,135 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def json_response(self, status, data):
+        self.send(status, json.dumps(data).encode("utf-8"), "application/json; charset=utf-8")
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length < 1 or length > 8192:
+            raise ValueError("Invalid request size")
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
+    def rate_ok(self):
+        now = int(time.time())
+        ip = self.client_address[0]
+        times = [t for t in RATE.get(ip, []) if now - t < 60]
+        if len(times) >= 20:
+            RATE[ip] = times
+            return False
+        times.append(now)
+        RATE[ip] = times
+        return True
+
     def do_GET(self):
         if self.path == "/healthz":
-            return self.send(200, '{"status":"ok"}', "application/json")
+            return self.json_response(200, {"status": "ok"})
+        if self.path == "/api/markets":
+            try:
+                return self.json_response(200, {"markets": market_payload(get_open_markets())})
+            except Exception as exc:
+                print("market_feed_error", type(exc).__name__, str(exc)[:250])
+                return self.json_response(502, {"error": "Kalshi public market feed unavailable"})
+        if self.path == "/api/paper/status":
+            return self.json_response(200, PAPER.status())
         if self.path not in ("/", "/index.html"):
             return self.send(404, "Not found")
-        try:
-            rows = get_open_markets()
-            table = "".join(market_row(m) for m in rows)
-            if not table:
-                table = "<tr><td colspan='6'>Kalshi returned no open markets.</td></tr>"
-            feed_note = f"Connected to Kalshi production public market data. {len(rows)} open markets returned."
-            feed_class = "ok"
-        except Exception as exc:
-            # Do not leak request details or credentials to the browser.
-            table = "<tr><td colspan='6'>Market feed temporarily unavailable. Refresh in a moment.</td></tr>"
-            feed_note = "Kalshi public market feed unavailable. Check service logs."
-            feed_class = "warn"
-            print("market_feed_error", type(exc).__name__, str(exc)[:300])
 
-        page = f"""<!doctype html>
+        page = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self';">
 <title>Kalshi Control Center</title>
 <style>
-:root{{color-scheme:dark}} body{{font:16px system-ui,sans-serif;max-width:1100px;margin:28px auto;padding:0 16px;background:#0b1119;color:#eef2f7}}
-.card{{background:#141f2c;border:1px solid #2c3c50;border-radius:14px;padding:18px;margin:16px 0;overflow:auto}}
-.tag{{display:inline-block;padding:5px 10px;border-radius:8px;background:#194d3b;color:#b9f5d9;font-size:13px;font-weight:700}}
-.warn{{background:#5a3b16;color:#ffe0a6}} table{{width:100%;border-collapse:collapse;min-width:760px}} td,th{{padding:11px 9px;border-bottom:1px solid #2c3c50;text-align:left;vertical-align:top}} th{{color:#9eb0c4;font-size:13px}}
-small,.muted{{color:#aab7c6}} code{{font-size:12px;overflow-wrap:anywhere}} a{{color:#a9d3ff}}
-h1{{font-size:28px}} h2{{font-size:19px}} .notice{{line-height:1.55}}
+:root{color-scheme:dark}*{box-sizing:border-box}body{font:15px system-ui,sans-serif;max-width:1160px;margin:26px auto;padding:0 14px;background:#0b1119;color:#eef2f7}
+.card{background:#141f2c;border:1px solid #2c3c50;border-radius:14px;padding:16px;margin:14px 0;overflow:auto}
+.tag{display:inline-block;padding:5px 10px;border-radius:8px;background:#194d3b;color:#b9f5d9;font-size:12px;font-weight:700}
+.warn{background:#5a3b16;color:#ffe0a6}.muted,small{color:#aab7c6}h1{font-size:27px;margin-bottom:6px}h2{font-size:19px;margin-top:0}
+table{width:100%;border-collapse:collapse;min-width:780px}td,th{padding:10px 8px;border-bottom:1px solid #2c3c50;text-align:left;vertical-align:top}th{color:#9eb0c4;font-size:12px}
+input,select,button{font:inherit;padding:10px;border-radius:9px;border:1px solid #40536b;background:#0d1621;color:#fff}
+button{background:#2864dc;border:0;font-weight:650;cursor:pointer}button:disabled{opacity:.5}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{background:#0d1621;padding:12px;border-radius:10px}.metric b{display:block;font-size:20px;margin-top:4px}
+form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:5px;font-size:12px;color:#b6c4d4}code{overflow-wrap:anywhere}
+.ok{color:#9ce7bf}.bad{color:#ffc18c}.status{min-height:22px;margin-top:8px}
+@media(max-width:600px){body{margin:14px auto}.card{padding:12px}h1{font-size:23px}form>*{flex:1 1 120px}}
 </style></head><body>
 <h1>Kalshi Control Center</h1>
-<div class="card">
-<span class="tag">LIVE PUBLIC MARKET DATA</span>
-<p class="notice">{escape(feed_note)}</p>
-<p><strong>Trading: DISABLED.</strong> This version only reads publicly available market information. It cannot place real-money or demo orders.</p>
-<p class="muted">No API key or private key is needed for this public market-data connection.</p>
-</div>
-<div class="card"><h2>Open Kalshi markets</h2>
-<table><thead><tr><th>Ticker</th><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last price</th><th>Volume</th></tr></thead>
-<tbody>{table}</tbody></table>
-<p><small>Data is refreshed when this page loads and automatically every 60 seconds. Prices are exchange-reported values, not recommendations.</small></p></div>
-<div class="card"><h2>Next build stages</h2>
-<p class="notice">1. Add transparent signal calculations with their inputs and reasons. 2. Connect the local paper-trading ledger and enforce the 50¢ per-trade and $2 daily-loss limits. 3. Add optional authenticated read-only account balance and positions after the private key is safely stored in Render.</p>
-<p class="muted">Real-money order execution will remain disabled.</p></div>
-<script>setTimeout(()=>location.reload(),60000)</script>
-</body></html>"""
+<p class="muted">Public Kalshi market data · transparent market observations · local paper ledger</p>
+<div class="card"><span class="tag">LIVE PUBLIC MARKET DATA</span>
+<p id="feed">Connecting to Kalshi…</p>
+<p><strong>Real-money trading: DISABLED.</strong> This application does not send orders to Kalshi.</p>
+<p class="muted">Public market reads require no API key. Signals below describe observable spread/liquidity only; they are not forecasts or trade recommendations.</p></div>
+<div class="card"><h2>Paper risk controls</h2><div class="grid">
+<div class="metric">Max cost per paper trade<b>$0.50</b></div>
+<div class="metric">Daily loss limit<b>$2.00</b></div>
+<div class="metric">Open paper positions<b id="open">—</b></div>
+<div class="metric">Today's worst-case P/L<b id="worst">—</b></div>
+</div><p class="muted">Worst-case P/L includes realized results plus the full cost at risk in today's unsettled paper positions.</p></div>
+<div class="card"><h2>Open Kalshi markets</h2><table><thead><tr><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last</th><th>Volume</th><th>Observation</th></tr></thead><tbody id="markets"><tr><td colspan="6">Loading…</td></tr></tbody></table>
+<p><small>Reloads every 60 seconds. REST market data can be briefly delayed; it is not an executable quote.</small></p></div>
+<div class="card"><h2>Record a paper trade</h2>
+<p class="muted">This only writes to the app's paper ledger. It never submits a Kalshi order. Enter a real ticker copied from the market list.</p>
+<form id="trade"><label>Market ticker<input id="ticker" required maxlength="100" placeholder="e.g. ticker from list"></label>
+<label>Side<select id="side"><option value="yes">YES</option><option value="no">NO</option></select></label>
+<label>Price (¢)<input id="price" type="number" min="1" max="99" step="1" value="10" required></label>
+<label>Quantity<input id="qty" type="number" min="1" max="50" step="1" value="1" required></label>
+<button type="submit">Record paper trade</button></form><div id="tradeMsg" class="status muted"></div></div>
+<div class="card"><h2>Settle a paper position</h2>
+<p class="muted">Only settle after the market outcome is independently confirmed. This is a manual ledger action, not an automatic Kalshi settlement check.</p>
+<form id="settle"><label>Market ticker<input id="settleTicker" required maxlength="100"></label>
+<label>Actual outcome<select id="outcome"><option value="yes">YES won</option><option value="no">NO won</option></select></label>
+<button type="submit">Settle paper position</button></form><div id="settleMsg" class="status muted"></div></div>
+<div class="card"><h2>Paper trade history</h2><table><thead><tr><th>Ticker</th><th>Side</th><th>Price</th><th>Qty</th><th>Cost</th><th>State</th><th>P/L</th></tr></thead><tbody id="history"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
+<div class="card"><small>Safety: no real-money order endpoint, no live trading switch, and no private key stored in this app. Paper ledger data is stored in the service filesystem; on Render's free instance it may reset when the service restarts or redeploys. Durable history requires persistent storage.</small></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cents=n=>(Number(n)/100).toLocaleString(undefined,{style:'currency',currency:'USD'});
+async function loadMarkets(){
+ try{const r=await fetch('/api/markets');if(!r.ok)throw Error();const d=await r.json();
+ $('feed').textContent='Connected to Kalshi production public market data · '+d.markets.length+' open markets.';
+ $('markets').innerHTML=d.markets.map(m=>'<tr><td><b>'+esc(m.title)+'</b><br><small><code>'+esc(m.ticker)+'</code></small></td><td>'+esc(m.yes_bid)+'</td><td>'+esc(m.yes_ask)+'</td><td>'+esc(m.last)+'</td><td>'+esc(m.volume)+'</td><td><b>'+esc(m.signal)+'</b><br><small>'+esc(m.reason)+'</small></td></tr>').join('')||'<tr><td colspan="6">No open markets returned.</td></tr>';
+ }catch(e){$('feed').textContent='Market feed unavailable. Refresh shortly or check service logs.';$('markets').innerHTML='<tr><td colspan="6">Unable to load public markets.</td></tr>';}
+}
+async function loadPaper(){
+ const r=await fetch('/api/paper/status');const d=await r.json();
+ $('open').textContent=d.open_positions;$('worst').textContent=cents(d.daily_worst_case_pnl_cents);
+ $('history').innerHTML=d.history.map(t=>'<tr><td><code>'+esc(t.ticker)+'</code></td><td>'+esc(t.side.toUpperCase())+'</td><td>'+t.price_cents+'¢</td><td>'+t.quantity+'</td><td>'+cents(t.cost_cents)+'</td><td>'+(t.settled?'Settled':'Open')+'</td><td>'+(t.settled?cents(t.pnl_cents):'—')+'</td></tr>').join('')||'<tr><td colspan="7">No paper trades recorded.</td></tr>';
+}
+$('trade').addEventListener('submit',async e=>{e.preventDefault();const msg=$('tradeMsg');msg.textContent='Saving…';
+ try{const r=await fetch('/api/paper/place',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('ticker').value,side:$('side').value,price_cents:Number($('price').value),quantity:Number($('qty').value)})});const d=await r.json();if(!r.ok)throw Error(d.error||'Trade rejected');msg.textContent='Paper trade recorded. Cost: '+cents(d.cost_cents)+'. No Kalshi order was sent.';msg.className='status ok';await loadPaper();}
+ catch(err){msg.textContent=err.message;msg.className='status bad';}
+});
+$('settle').addEventListener('submit',async e=>{e.preventDefault();const msg=$('settleMsg');msg.textContent='Settling…';
+ try{const r=await fetch('/api/paper/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('settleTicker').value,outcome:$('outcome').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Settlement rejected');msg.textContent='Paper result recorded. P/L: '+cents(d.pnl_cents)+'.';msg.className='status ok';await loadPaper();}
+ catch(err){msg.textContent=err.message;msg.className='status bad';}
+});
+async function refresh(){await Promise.all([loadMarkets(),loadPaper()]);}
+refresh();setInterval(refresh,60000);
+</script></body></html>"""
         self.send(200, page)
+
+    def do_POST(self):
+        if not self.rate_ok():
+            return self.json_response(429, {"error":"Too many requests; wait one minute"})
+        try:
+            data = self.read_json()
+            if self.path == "/api/paper/place":
+                result = PAPER.place(PaperOrder(
+                    ticker=data.get("ticker"),
+                    side=data.get("side"),
+                    price_cents=data.get("price_cents"),
+                    quantity=data.get("quantity", 1)
+                ))
+                return self.json_response(201, result)
+            if self.path == "/api/paper/settle":
+                result = PAPER.settle(data.get("ticker"), data.get("outcome"))
+                return self.json_response(200, result)
+            return self.json_response(404, {"error":"Not found"})
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            return self.json_response(400, {"error":str(exc)})
+        except Exception as exc:
+            print("paper_action_error", type(exc).__name__, str(exc)[:250])
+            return self.json_response(500, {"error":"Paper ledger operation failed"})
 
     def log_message(self, fmt, *args):
         print("http", self.address_string(), fmt % args)

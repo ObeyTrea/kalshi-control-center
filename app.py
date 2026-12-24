@@ -1,19 +1,40 @@
 import json
 import os
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
+from decimal import Decimal, InvalidOperation
 
-HOST = "https://external-api-read.demo.kalshi.co/trade-api/v2"
+# Kalshi's dedicated production read host. Public market GETs need no API key.
+API_BASE = "https://external-api-read.kalshi.com/trade-api/v2"
 
-def markets():
+def get_open_markets():
+    query = urllib.parse.urlencode({"limit": 50, "status": "open"})
     req = urllib.request.Request(
-        HOST + "/markets?limit=20&status=open",
-        headers={"User-Agent": "Kalshi-Demo-Monitor/1.0"}
+        API_BASE + "/markets?" + query,
+        headers={"User-Agent": "Kalshi-Control-Center/1.0", "Accept": "application/json"}
     )
-    with urllib.request.urlopen(req, timeout=10) as response:
+    with urllib.request.urlopen(req, timeout=15) as response:
         payload = json.loads(response.read().decode("utf-8"))
     return payload.get("markets", [])
+
+def money(value):
+    if value is None or value == "":
+        return "—"
+    try:
+        return f"${Decimal(str(value)):.2f}"
+    except (InvalidOperation, ValueError):
+        return escape(str(value))
+
+def market_row(market):
+    ticker = escape(str(market.get("ticker", "")))
+    title = escape(str(market.get("title") or market.get("subtitle") or "Untitled market"))
+    yes_bid = money(market.get("yes_bid_dollars"))
+    yes_ask = money(market.get("yes_ask_dollars"))
+    last = money(market.get("last_price_dollars"))
+    volume = escape(str(market.get("volume_fp") or market.get("volume") or "—"))
+    return f"<tr><td><code>{ticker}</code></td><td>{title}</td><td>{yes_bid}</td><td>{yes_ask}</td><td>{last}</td><td>{volume}</td></tr>"
 
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, content, kind="text/html; charset=utf-8"):
@@ -34,37 +55,45 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in ("/", "/index.html"):
             return self.send(404, "Not found")
         try:
-            rows = markets()
-            items = []
-            for market in rows:
-                ticker = escape(str(market.get("ticker", "")))
-                title = escape(str(market.get("title", market.get("subtitle", "Untitled market"))))
-                status = escape(str(market.get("status", "unknown")))
-                items.append(f"<tr><td>{ticker}</td><td>{title}</td><td>{status}</td></tr>")
-            table = "".join(items) or "<tr><td colspan='3'>No open demo markets returned.</td></tr>"
-            feed_note = "Demo market feed connected."
+            rows = get_open_markets()
+            table = "".join(market_row(m) for m in rows)
+            if not table:
+                table = "<tr><td colspan='6'>Kalshi returned no open markets.</td></tr>"
+            feed_note = f"Connected to Kalshi production public market data. {len(rows)} open markets returned."
+            feed_class = "ok"
         except Exception as exc:
-            table = "<tr><td colspan='3'>Market feed unavailable. Check service logs.</td></tr>"
-            feed_note = "Demo market feed unavailable."
+            # Do not leak request details or credentials to the browser.
+            table = "<tr><td colspan='6'>Market feed temporarily unavailable. Refresh in a moment.</td></tr>"
+            feed_note = "Kalshi public market feed unavailable. Check service logs."
+            feed_class = "warn"
+            print("market_feed_error", type(exc).__name__, str(exc)[:300])
+
         page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
-<title>Kalshi Demo Monitor</title>
+<title>Kalshi Control Center</title>
 <style>
-body{{font:16px system-ui,sans-serif;max-width:1000px;margin:36px auto;padding:0 16px;background:#101722;color:#eef2f7}}
-.card{{background:#1a2635;border:1px solid #344357;border-radius:12px;padding:18px;margin:16px 0}}
-.tag{{display:inline-block;padding:4px 9px;border-radius:8px;background:#194d3b;color:#b9f5d9}}
-.warn{{background:#5a3b16;color:#ffe0a6}} table{{width:100%;border-collapse:collapse}} td,th{{padding:10px;border-bottom:1px solid #344357;text-align:left}}
-small{{color:#aab7c6}} a{{color:#a9d3ff}}
+:root{{color-scheme:dark}} body{{font:16px system-ui,sans-serif;max-width:1100px;margin:28px auto;padding:0 16px;background:#0b1119;color:#eef2f7}}
+.card{{background:#141f2c;border:1px solid #2c3c50;border-radius:14px;padding:18px;margin:16px 0;overflow:auto}}
+.tag{{display:inline-block;padding:5px 10px;border-radius:8px;background:#194d3b;color:#b9f5d9;font-size:13px;font-weight:700}}
+.warn{{background:#5a3b16;color:#ffe0a6}} table{{width:100%;border-collapse:collapse;min-width:760px}} td,th{{padding:11px 9px;border-bottom:1px solid #2c3c50;text-align:left;vertical-align:top}} th{{color:#9eb0c4;font-size:13px}}
+small,.muted{{color:#aab7c6}} code{{font-size:12px;overflow-wrap:anywhere}} a{{color:#a9d3ff}}
+h1{{font-size:28px}} h2{{font-size:19px}} .notice{{line-height:1.55}}
 </style></head><body>
-<h1>Kalshi Demo Monitor</h1>
-<div class="card"><span class="tag">DEMO ENVIRONMENT</span>
-<p>{escape(feed_note)}</p><p><strong>Automation: OFF</strong> — this deployment is a read-only market monitor. It cannot submit real or demo orders.</p>
-<p class="warn tag">No live trading credentials or order permissions are configured.</p>
+<h1>Kalshi Control Center</h1>
+<div class="card">
+<span class="tag">LIVE PUBLIC MARKET DATA</span>
+<p class="notice">{escape(feed_note)}</p>
+<p><strong>Trading: DISABLED.</strong> This version only reads publicly available market information. It cannot place real-money or demo orders.</p>
+<p class="muted">No API key or private key is needed for this public market-data connection.</p>
 </div>
-<div class="card"><h2>Open demo markets</h2><table><thead><tr><th>Ticker</th><th>Market</th><th>Status</th></tr></thead><tbody>{table}</tbody></table>
-<p><small>Market data is refreshed when this page is reloaded. Demo data may differ from live markets.</small></p></div>
-<p><small>Safety default: no order-placement code, no production API host, and no private key stored in this application.</small></p>
+<div class="card"><h2>Open Kalshi markets</h2>
+<table><thead><tr><th>Ticker</th><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last price</th><th>Volume</th></tr></thead>
+<tbody>{table}</tbody></table>
+<p><small>Data is refreshed when this page loads and automatically every 60 seconds. Prices are exchange-reported values, not recommendations.</small></p></div>
+<div class="card"><h2>Next build stages</h2>
+<p class="notice">1. Add transparent signal calculations with their inputs and reasons. 2. Connect the local paper-trading ledger and enforce the 50¢ per-trade and $2 daily-loss limits. 3. Add optional authenticated read-only account balance and positions after the private key is safely stored in Render.</p>
+<p class="muted">Real-money order execution will remain disabled.</p></div>
 <script>setTimeout(()=>location.reload(),60000)</script>
 </body></html>"""
         self.send(200, page)

@@ -1,3 +1,5 @@
+import base64
+import hmac
 import json
 import os
 import time
@@ -98,7 +100,32 @@ class Handler(BaseHTTPRequestHandler):
         RATE[ip] = times
         return True
 
+    def authorized(self):
+        expected = os.environ.get("APP_PASSWORD")
+        if not expected:
+            self.send_response(503)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"Application password is not configured.")
+            return False
+        header = self.headers.get("Authorization", "")
+        try:
+            scheme, encoded = header.split(" ", 1)
+            raw = base64.b64decode(encoded, validate=True).decode("utf-8")
+            username, separator, password = raw.partition(":")
+            if scheme == "Basic" and separator and username == "operator" and hmac.compare_digest(password, expected):
+                return True
+        except Exception:
+            pass
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="Kalshi Control Center"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
     def do_GET(self):
+        if self.path != "/healthz" and not self.authorized():
+            return
         if self.path == "/healthz":
             return self.json_response(200, {"status": "ok"})
         if self.path == "/api/markets":
@@ -186,6 +213,8 @@ refresh();setInterval(refresh,60000);
         self.send(200, page)
 
     def do_POST(self):
+        if not self.authorized():
+            return
         if not self.rate_ok():
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
         try:

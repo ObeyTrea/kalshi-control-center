@@ -12,7 +12,7 @@ from paper_engine import PaperEngine, PaperOrder
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519
 
-API_BASE = "https://external-api.kalshi.com/trade-api/v2"
+API_BASE = "https://external-api-read.kalshi.com/trade-api/v2"
 PAPER = PaperEngine()
 RATE = {}
 

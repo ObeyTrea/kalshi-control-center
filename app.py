@@ -10,7 +10,7 @@ from html import escape
 from decimal import Decimal, InvalidOperation
 from paper_engine import PaperEngine, PaperOrder
 
-API_BASE = "https://external-api-read.kalshi.com/trade-api/v2"
+API_BASE = "https://external-api.kalshi.com/trade-api/v2"
 PAPER = PaperEngine()
 RATE = {}
 

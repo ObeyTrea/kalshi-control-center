@@ -86,8 +86,12 @@ class KalshiDemoClient:
             )
         return base64.b64encode(signature).decode("ascii")
 
-    def _request(self, path, authenticated=True):
+    def _request(self, path, authenticated=True, method="GET", payload=None):
         headers = {"Accept": "application/json", "User-Agent": "Kalshi-Control-Center-Demo/1.0"}
+        body = None
+        if payload is not None:
+            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            headers["Content-Type"] = "application/json"
         if authenticated:
             key_id, pem = self._credentials()
             timestamp = str(int(time.time() * 1000))
@@ -95,17 +99,47 @@ class KalshiDemoClient:
             headers.update({
                 "KALSHI-ACCESS-KEY": key_id,
                 "KALSHI-ACCESS-TIMESTAMP": timestamp,
-                "KALSHI-ACCESS-SIGNATURE": self._sign(pem, timestamp, "GET", signed_path),
+                "KALSHI-ACCESS-SIGNATURE": self._sign(pem, timestamp, method, signed_path),
             })
-        req = urllib.request.Request(DEMO_READ_BASE + path, headers=headers, method="GET")
+        base = DEMO_READ_BASE if method == "GET" else DEMO_TRADE_BASE
+        req = urllib.request.Request(base + path, data=body, headers=headers, method=method)
         try:
             with self.opener(req, timeout=15) as response:
-                data = json.loads(response.read().decode("utf-8"))
+                raw = response.read().decode("utf-8")
+                data = json.loads(raw) if raw else {}
                 if not isinstance(data, dict):
                     raise RuntimeError("Unexpected response from Kalshi Demo.")
                 return data
         except urllib.error.HTTPError as exc:
-            raise RuntimeError("Kalshi Demo returned HTTP " + str(exc.code) + ". Check that these are Demo credentials with read permissions.") from None
+            raise RuntimeError("Kalshi Demo returned HTTP " + str(exc.code) + ". Verify Demo credentials, permissions, and order parameters.") from None
+
+    def list_orders(self, limit=50):
+        query = urllib.parse.urlencode({"limit": min(max(int(limit), 1), 100)})
+        return self._request("/portfolio/orders?" + query)
+
+    def create_order(self, ticker, outcome, price_cents, count=1):
+        if not isinstance(ticker, str) or not ticker.strip() or len(ticker) > 100:
+            raise ValueError("A valid market ticker is required.")
+        if outcome not in ("yes", "no"):
+            raise ValueError("Outcome must be yes or no.")
+        if type(price_cents) is not int or not 1 <= price_cents <= 99:
+            raise ValueError("Price must be an integer from 1 to 99 cents.")
+        if type(count) is not int or not 1 <= count <= 1:
+            raise ValueError("Demo test orders are limited to one contract.")
+        yes_price = price_cents if outcome == "yes" else 100 - price_cents
+        payload = {
+            "ticker": ticker.strip(), "side": "bid" if outcome == "yes" else "ask",
+            "count": str(count), "price": f"0.{yes_price:02d}",
+            "time_in_force": "immediate_or_cancel", "post_only": False,
+            "cancel_order_on_pause": True,
+            "client_order_id": __import__("uuid").uuid4().hex,
+        }
+        return self._request("/portfolio/events/orders", authenticated=True, method="POST", payload=payload)
+
+    def cancel_order(self, order_id):
+        if not isinstance(order_id, str) or not order_id.strip() or len(order_id) > 128:
+            raise ValueError("A valid Demo order ID is required.")
+        return self._request("/portfolio/events/orders/" + urllib.parse.quote(order_id, safe=""), authenticated=True, method="DELETE")
 
     def public_markets(self, limit=50):
         query = urllib.parse.urlencode({"limit": min(max(int(limit), 1), 100), "status": "open"})

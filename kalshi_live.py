@@ -130,6 +130,10 @@ class KalshiLiveOrderClient:
             raise LiveTradingDisabled("KALSHI_ENV must be production for live orders.")
         if self.env.get("LIVE_RISK_ACK") != "I_ACCEPT_LIVE_RISK_LIMITS":
             raise LiveTradingDisabled("Explicit live-risk acknowledgement is missing.")
+        # Independent kill switch: live execution stays blocked unless an operator
+        # explicitly sets this to OFF after verifying all safety prerequisites.
+        if self.env.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() != "OFF":
+            raise LiveTradingDisabled("Emergency stop is active; live order placement is blocked.")
         key_id = self.env.get("KALSHI_API_KEY_ID", "").strip()
         # Match the dashboard's secure Render Secret File configuration.
         # Never log or return PEM contents.

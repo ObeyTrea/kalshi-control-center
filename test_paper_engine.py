@@ -21,6 +21,13 @@ class PaperEngineTests(unittest.TestCase):
         result = self.engine.settle("T", "yes")
         self.assertEqual(result["pnl_cents"], 150)
         self.assertFalse(result["real_order_sent"])
+    def test_prior_day_open_position_still_counts_as_risk(self):
+        self.engine.place(PaperOrder("OLD", "yes", 40, 1))
+        with self.engine._db() as db:
+            db.execute("UPDATE trades SET created_at=0 WHERE ticker='OLD'")
+        status = self.engine.status()
+        self.assertEqual(status["daily_open_risk_cents"], 40)
+        self.assertEqual(status["daily_worst_case_pnl_cents"], -40)
     def test_real_orders_never_enabled(self):
         self.assertFalse(self.engine.status()["real_trading_enabled"])
 

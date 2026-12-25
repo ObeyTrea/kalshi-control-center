@@ -20,7 +20,7 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip check
       - name: Compile every application and test module
-        run: python -m py_compile app.py paper_engine.py kalshi_live.py test_*.py
+        run: python -m py_compile app.py paper_engine.py kalshi_live.py kalshi_demo.py test_*.py
       - name: Run complete unit test suite
         run: python -m unittest discover -v
       - name: Run live read-only BTC prediction smoke test

@@ -246,6 +246,16 @@ button{background:#2864dc;border:0;font-weight:650;cursor:pointer}button:disable
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{background:#0d1621;padding:12px;border-radius:10px}.metric b{display:block;font-size:20px;margin-top:4px}
 form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:5px;font-size:12px;color:#b6c4d4}code{overflow-wrap:anywhere}
 .ok{color:#9ce7bf}.bad{color:#ffc18c}.status{min-height:22px;margin-top:8px}
+.sidePick{display:block;width:100%;margin-top:10px;background:#26384d;border:1px solid #49617e}
+.sidePick.selected{background:#174c38;border:1px solid #3bb982}
+.tradeMode{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #2c3c50;margin-top:16px;padding-top:14px}
+.tradeMode p{margin:4px 0}.switchWrap{position:relative;display:inline-block;width:52px;height:29px}
+.switchWrap input{opacity:0;width:0;height:0}
+.switch{position:absolute;inset:0;border-radius:20px;background:#465366;opacity:.65}
+.switch:before{content:"";position:absolute;width:21px;height:21px;left:4px;top:4px;background:#d8e0ea;border-radius:50%}
+.switchWrap input:checked+.switch{background:#28764f}
+.switchWrap input:checked+.switch:before{transform:translateX(23px)}
+
 @media(max-width:600px){body{margin:14px auto}.card{padding:12px}h1{font-size:23px}form>*{flex:1 1 120px}}
 </style></head><body>
 <h1>Kalshi Control Center</h1>
@@ -262,7 +272,18 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <div class="metric">Open paper positions<b id="open">—</b></div>
 <div class="metric">Today's worst-case P/L<b id="worst">—</b></div>
 </div><p class="muted">Worst-case P/L includes realized results plus the full cost at risk in today's unsettled paper positions.</p></div>
-<div class="card"><h2>BTC 15-minute prediction test · READ ONLY</h2><p id="btcPrediction" class="muted">Running prediction test…</p><p id="btcPredictionDetails" class="muted">No orders are sent. Coinbase spot is a proxy for Kalshi’s CF Benchmarks settlement index.</p></div>\n<div class="card"><h2>Open Kalshi markets</h2><table><thead><tr><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last</th><th>Volume</th><th>Observation</th></tr></thead><tbody id="markets"><tr><td colspan="6">Loading…</td></tr></tbody></table>
+<div class="card"><h2>Bitcoin · 15-minute market</h2>
+<p id="btcMarketTitle" class="muted">Loading current Kalshi BTC market…</p>
+<div class="grid">
+<div class="metric">YES · buy price<b id="btcYesAsk">—</b><small id="btcYesBidLabel">Bid —</small><button id="selectYes" type="button" class="sidePick">Select YES</button></div>
+<div class="metric">NO · buy price<b id="btcNoAsk">—</b><small id="btcNoBidLabel">Bid —</small><button id="selectNo" type="button" class="sidePick">Select NO</button></div>
+</div>
+<p id="btcSelection" class="status muted">Choose YES or NO to inspect the side. No order will be sent.</p>
+<div class="tradeMode"><div><b>Real-money trading</b><p class="muted">Live order switch · currently locked</p></div><label class="switchWrap"><input id="liveMode" type="checkbox" disabled><span class="switch"></span></label></div>
+<p id="liveLock" class="status bad">LOCKED · Production account verification, durable risk ledger, and live order reconciliation are not complete.</p>
+<p id="btcPrediction" class="muted">Running prediction test…</p>
+<p id="btcPredictionDetails" class="muted">Read-only model estimate. Coinbase spot is a proxy for Kalshi’s CF Benchmarks settlement index.</p>
+</div>\n<div class="card"><h2>Open Kalshi markets</h2><table><thead><tr><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last</th><th>Volume</th><th>Observation</th></tr></thead><tbody id="markets"><tr><td colspan="6">Loading…</td></tr></tbody></table>
 <p><small>Reloads every 60 seconds. REST market data can be briefly delayed; it is not an executable quote.</small></p></div>
 <div class="card"><h2>Record a paper trade</h2>
 <p class="muted">This only writes to the app's paper ledger. It never submits a Kalshi order. Enter a real ticker copied from the market list.</p>
@@ -304,7 +325,30 @@ async function loadMarkets(){
   $('markets').innerHTML=d.markets.map(m=>'<tr><td><b>'+esc(m.title)+'</b><br><small><code>'+esc(m.ticker)+'</code></small></td><td>'+esc(m.yes_bid)+'</td><td>'+esc(m.yes_ask)+'</td><td>'+esc(m.last)+'</td><td>'+esc(m.volume)+'</td><td><b>'+esc(m.signal)+'</b><br><small>'+esc(m.reason)+'</small></td></tr>').join('')||'<tr><td colspan="6">No open markets returned.</td></tr>';
  }catch(e){$('feed').textContent='Market feed unavailable. Refresh shortly or check service logs.';$('markets').innerHTML='<tr><td colspan="6">Unable to load public markets.</td></tr>';}
 }
-async function loadBtcPrediction(){\n try{const r=await fetch("/api/btc/prediction-test");const d=await r.json();if(!r.ok)throw Error(d.error||"Prediction unavailable");$("btcPrediction").textContent=d.direction+" · model YES "+(d.model_yes_probability*100).toFixed(1)+"% · Kalshi midpoint "+(d.market_midpoint_probability*100).toFixed(1)+"%";$("btcPredictionDetails").textContent=d.market_ticker+" · "+d.seconds_left+"s left · target $"+d.target_price_usd.toLocaleString()+" · Coinbase $"+d.coinbase_spot_usd.toLocaleString()+" · model gap "+(d.model_minus_market*100).toFixed(1)+" percentage points. "+d.settlement_basis_warning+" "+d.model_warning;}catch(e){$("btcPrediction").textContent="TEST NOT AVAILABLE: "+e.message;$("btcPredictionDetails").textContent="No trade was submitted.";}\n}\nasync function loadPaper(){
+let btcSide=null;
+function chooseBtcSide(side){
+ btcSide=side;
+ $("selectYes").classList.toggle("selected",side==="yes");
+ $("selectNo").classList.toggle("selected",side==="no");
+ const price=side==="yes"?$("btcYesAsk").textContent:$("btcNoAsk").textContent;
+ $("btcSelection").textContent="Selected "+side.toUpperCase()+" · indicative buy price "+price+". Live order placement is locked; no funds will be used.";
+}
+$("selectYes").addEventListener("click",()=>chooseBtcSide("yes"));
+$("selectNo").addEventListener("click",()=>chooseBtcSide("no"));
+async function loadBtcPrediction(){
+ try{const r=await fetch("/api/btc/prediction-test");const d=await r.json();if(!r.ok)throw Error(d.error||"Prediction unavailable");
+ $("btcMarketTitle").textContent=d.market_title+" · "+d.market_ticker;
+ const yesAsk=1-Number(d.no_bid??(1-d.yes_ask));
+ const noAsk=1-Number(d.yes_bid);
+ $("btcYesAsk").textContent=(yesAsk*100).toFixed(1)+"¢";
+ $("btcNoAsk").textContent=(noAsk*100).toFixed(1)+"¢";
+ $("btcYesBidLabel").textContent="Bid "+(Number(d.yes_bid)*100).toFixed(1)+"¢";
+ $("btcNoBidLabel").textContent="Bid "+(Number(d.no_bid??(1-d.yes_ask))*100).toFixed(1)+"¢";
+ if(btcSide)chooseBtcSide(btcSide);
+ $("btcPrediction").textContent=d.direction+" · model YES "+(d.model_yes_probability*100).toFixed(1)+"% · Kalshi midpoint "+(d.market_midpoint_probability*100).toFixed(1)+"%";
+ $("btcPredictionDetails").textContent=d.seconds_left+"s left · target $"+d.target_price_usd.toLocaleString()+" · Coinbase $"+d.coinbase_spot_usd.toLocaleString()+" · model gap "+(d.model_minus_market*100).toFixed(1)+" percentage points. "+d.settlement_basis_warning+" "+d.model_warning;
+ }catch(e){$("btcMarketTitle").textContent="BTC market unavailable";$("btcPrediction").textContent="TEST NOT AVAILABLE: "+e.message;$("btcPredictionDetails").textContent="No trade was submitted.";}
+}\nasync function loadPaper(){
  const r=await fetch('/api/paper/status');const d=await r.json();
  $('open').textContent=d.open_positions;$('worst').textContent=cents(d.daily_worst_case_pnl_cents);
  $('history').innerHTML=d.history.map(t=>'<tr><td><code>'+esc(t.ticker)+'</code></td><td>'+esc(t.side.toUpperCase())+'</td><td>'+t.price_cents+'¢</td><td>'+t.quantity+'</td><td>'+cents(t.cost_cents)+'</td><td>'+(t.settled?'Settled':'Open')+'</td><td>'+(t.settled?cents(t.pnl_cents):'—')+'</td></tr>').join('')||'<tr><td colspan="7">No paper trades recorded.</td></tr>';

@@ -96,15 +96,6 @@ class DailyRiskLedger:
     def reserve(self, client_order_id: str, ticker: str, cents: int, daily_cap: int) -> None:
         if self._postgres is not None:
             return self._postgres.reserve(client_order_id, ticker, cents, daily_cap)
-
-    def mark_outcome(self, client_order_id: str, state: str, exchange_order_id: str | None = None,
-                     filled_count: str = "0", remaining_count: str | None = None,
-                     response_json: dict | None = None) -> None:
-        if self._postgres is not None:
-            return self._postgres.mark_outcome(
-                client_order_id, state, exchange_order_id, filled_count,
-                remaining_count, response_json
-            )
         day = time.strftime("%Y-%m-%d", time.gmtime())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -131,6 +122,18 @@ class DailyRiskLedger:
                 "VALUES(?,?,?,?,?)",
                 (day, client_order_id, ticker, cents, int(time.time())),
             )
+
+    def mark_outcome(self, client_order_id: str, state: str, exchange_order_id: str | None = None,
+                     filled_count: str = "0", remaining_count: str | None = None,
+                     response_json: dict | None = None) -> None:
+        if self._postgres is not None:
+            return self._postgres.mark_outcome(
+                client_order_id, state, exchange_order_id, filled_count,
+                remaining_count, response_json
+            )
+        # SQLite is only used by unit tests/local paper diagnostics. Production
+        # requires PostgreSQL, where outcomes are persisted by the durable ledger.
+        return None
 
 class KalshiLiveOrderClient:
     def __init__(self, environ: dict[str, str] | None = None, opener=None):

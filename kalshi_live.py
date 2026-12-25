@@ -123,69 +123,6 @@ class DailyRiskLedger:
                 (day, client_order_id, ticker, cents, int(time.time())),
             )
 
-    """Conservative daily committed-cost ledger; a dollar at risk counts as risk.
-
-    Keep LIVE_RISK_DB on a persistent disk (for Render, e.g. /var/data/live-risk.db).
-    The ledger intentionally fails closed if its database cannot be read/written.
-    """
-
-    def __init__(self, path: str):
-        if not path:
-            raise ValueError("LIVE_RISK_DB must point to persistent storage")
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS live_risk (
-                    day TEXT NOT NULL,
-                    client_order_id TEXT PRIMARY KEY,
-                    ticker TEXT NOT NULL,
-                    committed_cents INTEGER NOT NULL,
-                    created_at INTEGER NOT NULL
-                )
-            """)
-
-    def _connect(self):
-        return sqlite3.connect(str(self.path), timeout=10)
-
-    def committed_today(self) -> int:
-        day = time.strftime("%Y-%m-%d", time.gmtime())
-        with self._connect() as db:
-            row = db.execute(
-                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk WHERE day=?",
-                (day,),
-            ).fetchone()
-        return int(row[0])
-
-    def reserve(self, client_order_id: str, ticker: str, cents: int, daily_cap: int) -> None:
-        day = time.strftime("%Y-%m-%d", time.gmtime())
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk WHERE day=?",
-                (day,),
-            ).fetchone()
-            used_today = int(row[0])
-            lifetime_row = db.execute(
-                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk"
-            ).fetchone()
-            used_lifetime = int(lifetime_row[0])
-            if used_today + cents > daily_cap:
-                raise RiskLimitError(
-                    f"Daily committed-risk cap would be exceeded ({used_today}+{cents}>{daily_cap} cents)"
-                )
-            if used_lifetime + cents > MAX_LIFETIME_COMMITTED_CENTS:
-                raise RiskLimitError(
-                    "Conservative lifetime exposure reserve is exhausted; reconcile and review "
-                    "all prior orders before increasing this limit."
-                )
-            db.execute(
-                "INSERT INTO live_risk(day, client_order_id, ticker, committed_cents, created_at) "
-                "VALUES(?,?,?,?,?)",
-                (day, client_order_id, ticker, cents, int(time.time())),
-            )
-
-
 class KalshiLiveOrderClient:
     def __init__(self, environ: dict[str, str] | None = None, opener=None):
         self.env = environ if environ is not None else os.environ

@@ -23,6 +23,18 @@ Kalshi separates Demo and Production credentials and hosts. Every GET, including
 Order submission uses the current V2 endpoint `POST /portfolio/events/orders`. A successful HTTP 201 means accepted, not necessarily filled; callers must reconcile `fill_count` and `remaining_count`.
 
 
+## Production read-only key setup
+
+The dashboard's Production account panel checks the configured key setup without displaying or logging private-key contents.
+
+1. In Render, open the `kalshi-demo-monitor` web service and select **Environment → Secret Files**.
+2. Add the matching Production PEM file as a Secret File named exactly `kalshi_production_private_key.pem`.
+3. Confirm its mounted path is `/etc/secrets/kalshi_production_private_key.pem`.
+4. Confirm `KALSHI_PRIVATE_KEY_PATH=/etc/secrets/kalshi_production_private_key.pem` and that `KALSHI_API_KEY_ID` is the matching Production key ID.
+5. Save/redeploy. In the dashboard, the Production panel reports file presence and whether the PEM parses. It then makes read-only balance and positions requests to verify the key pair.
+
+The app intentionally does not provide a browser-based private-key upload form: Render Secret Files are managed by Render, and the current service has no secure persistent secret-upload mechanism. Never paste the PEM into the dashboard, chat, GitHub, logs, or an ordinary environment variable. A valid PEM parse does not prove the key ID matches; only a successful authenticated read-only request does. Real-money orders remain disabled.
+
 ## Kalshi Demo connection
 
 The dashboard has a separate Demo connection panel. Configure these Render environment variables using a key created inside the Demo account at https://demo.kalshi.co/:

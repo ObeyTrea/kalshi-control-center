@@ -111,10 +111,13 @@ def run_prediction():
         raise PredictionDataError("Kalshi order book is crossed or has invalid prices.")
     fair = fair_yes_probability(spot, target, seconds_left, sigma)
     midpoint = (yes_bid + yes_ask) / 2.0
-    if fair >= 0.55:
-        direction = "UP"
-    elif fair <= 0.45:
-        direction = "DOWN"
+    edge = fair - midpoint
+    # Require a 3 percentage-point model/market gap before labeling an edge.
+    # This is a conservative research threshold, not a validated profitability claim.
+    if edge >= 0.03:
+        direction = "UP EDGE"
+    elif edge <= -0.03:
+        direction = "DOWN EDGE"
     else:
         direction = "NO CLEAR EDGE"
     return {
@@ -131,7 +134,7 @@ def run_prediction():
         "yes_ask": round(yes_ask, 4),
         "market_midpoint_probability": round(midpoint, 4),
         "model_yes_probability": round(fair, 4),
-        "model_minus_market": round(fair - midpoint, 4),
+        "model_minus_market": round(edge, 4),
         "direction": direction,
         "volatility_usd_per_sqrt_second": round(sigma, 6),
         "data_sources": ["Kalshi public market/orderbook API", "Coinbase BTC-USD ticker and 1-minute candles"],

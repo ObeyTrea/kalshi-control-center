@@ -78,9 +78,9 @@ class V2OrderContractTests(unittest.TestCase):
             "cancel_order_on_pause": True,
             "reduce_only": False,
         })
-        self.assertIn("KALSHI-ACCESS-SIGNATURE", request.headers)
-        self.assertIn("KALSHI-ACCESS-TIMESTAMP", request.headers)
-        self.assertIn("KALSHI-ACCESS-KEY", request.headers)
+        self.assertIn("Kalshi-access-signature", request.headers)
+        self.assertIn("Kalshi-access-timestamp", request.headers)
+        self.assertIn("Kalshi-access-key", request.headers)
 
     def test_duplicate_client_order_id_fails_closed_before_second_send(self):
         self.client.place_yes_bid("KXBTC15M-TEST", 20, "1",

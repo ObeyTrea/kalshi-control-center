@@ -228,6 +228,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("kalshi_demo_market_error", type(exc).__name__)
                 return self.json_response(502, {"error": "Kalshi Demo public market feed unavailable"})
+        if self.path == "/api/demo/orders":
+            try:
+                result = KalshiDemoClient().list_orders()
+                return self.json_response(200, result)
+            except Exception as exc:
+                print("kalshi_demo_orders_error", type(exc).__name__)
+                return self.json_response(502, {"error": "Could not load Demo order history. Verify Demo authentication."})
         if self.path not in ("/", "/index.html"):
             return self.send(404, "Not found")
 
@@ -373,6 +380,12 @@ refresh();setInterval(refresh,60000);
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
         try:
             data = self.read_json()
+            if self.path == "/api/demo/orders":
+                result = KalshiDemoClient().create_order(
+                    data.get("ticker"), data.get("outcome"),
+                    data.get("price_cents"), data.get("count", 1)
+                )
+                return self.json_response(201, {"environment": "demo", "real_money": False, "order": result})
             if self.path == "/api/paper/place":
                 result = PAPER.place(PaperOrder(
                     ticker=data.get("ticker"),
@@ -390,6 +403,24 @@ refresh();setInterval(refresh,60000);
         except Exception as exc:
             print("paper_action_error", type(exc).__name__, str(exc)[:250])
             return self.json_response(500, {"error":"Paper ledger operation failed"})
+
+    def do_DELETE(self):
+        if not self.authorized():
+            return
+        if not self.rate_ok():
+            return self.json_response(429, {"error":"Too many requests; wait one minute"})
+        prefix = "/api/demo/orders/"
+        if not self.path.startswith(prefix):
+            return self.json_response(404, {"error":"Not found"})
+        order_id = urllib.parse.unquote(self.path[len(prefix):].split("?", 1)[0])
+        try:
+            result = KalshiDemoClient().cancel_order(order_id)
+            return self.json_response(200, {"environment":"demo", "real_money":False, "result":result})
+        except ValueError as exc:
+            return self.json_response(400, {"error":str(exc)})
+        except Exception as exc:
+            print("kalshi_demo_cancel_error", type(exc).__name__)
+            return self.json_response(502, {"error":"Demo cancel request failed; verify order ID and Demo authentication."})
 
     def log_message(self, fmt, *args):
         print("http", self.address_string(), fmt % args)

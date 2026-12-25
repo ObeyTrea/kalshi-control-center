@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -35,6 +36,24 @@ class KalshiDemoTests(unittest.TestCase):
         parsed = load_demo_private_key(self.pem)
         self.assertEqual(describe_key_type(parsed), "Ed25519")
         self.assertEqual(KalshiDemoClient(self.env).detected_key_type(), "Ed25519")
+
+
+    def test_reads_demo_key_from_secret_file(self):
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as key_file:
+            key_file.write(self.pem)
+            key_file.flush()
+            env = {"KALSHI_DEMO_API_KEY_ID": "demo-test-id",
+                   "KALSHI_DEMO_PRIVATE_KEY_PATH": key_file.name}
+            self.assertEqual(KalshiDemoClient(env).detected_key_type(), "Ed25519")
+
+    def test_secret_file_path_takes_precedence_over_env_value(self):
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as key_file:
+            key_file.write(self.pem)
+            key_file.flush()
+            env = {"KALSHI_DEMO_API_KEY_ID": "demo-test-id",
+                   "KALSHI_DEMO_PRIVATE_KEY_PATH": key_file.name,
+                   "KALSHI_DEMO_PRIVATE_KEY": "malformed"}
+            self.assertEqual(KalshiDemoClient(env).detected_key_type(), "Ed25519")
 
     def test_detects_rsa_pkcs8_key_with_generic_private_key_header(self):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)

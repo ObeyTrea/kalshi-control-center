@@ -14,6 +14,7 @@ class LiveSafetyTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = {
             "LIVE_TRADING_ENABLED": "1",
+            "LIVE_EMERGENCY_STOP": "OFF",
             "KALSHI_ENV": "production",
             "LIVE_RISK_ACK": "I_ACCEPT_LIVE_RISK_LIMITS",
             "KALSHI_API_KEY_ID": "test-key-id",

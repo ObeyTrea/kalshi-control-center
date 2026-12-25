@@ -12,7 +12,7 @@ from paper_engine import PaperEngine, PaperOrder
 from btc_prediction import run_prediction, PredictionDataError
 from kalshi_demo import KalshiDemoClient, demo_status
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, ed25519
+from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 
 API_BASE = "https://external-api-read.kalshi.com/trade-api/v2"
 PAPER = PaperEngine()
@@ -65,7 +65,7 @@ def production_key_status():
         return {"key_id_present": key_id_present, "key_source": source, "key_file_present": bool(pem), "key_format_valid": False, "ready_to_test": False, "expected_path": key_path or None, "message": "Production API Key ID or private key is missing."}
     try:
         key = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
-        supported = isinstance(key, (ed25519.Ed25519PrivateKey,)) or hasattr(key, "key_size")
+        supported = isinstance(key, (ed25519.Ed25519PrivateKey, rsa.RSAPrivateKey))
         if not supported:
             raise ValueError("Unsupported key type")
         return {"key_id_present": True, "key_source": source, "key_file_present": True, "key_format_valid": True, "ready_to_test": True, "expected_path": key_path or None, "message": "Key file is present and PEM parsing succeeded. Next, verify the key pair with a read-only Kalshi request."}

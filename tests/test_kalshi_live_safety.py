@@ -26,6 +26,7 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             "LIVE_TRADING_ENABLED": "1",
             "KALSHI_ENV": "production",
             "LIVE_RISK_ACK": "I_ACCEPT_LIVE_RISK_LIMITS",
+            "LIVE_EMERGENCY_STOP": "OFF",
             "KALSHI_API_KEY_ID": "test-key",
             "KALSHI_PRIVATE_KEY": pem,
             "LIVE_MAX_TRADE_CENTS": "50",
@@ -46,6 +47,17 @@ class LiveOrderFailClosedTests(unittest.TestCase):
         client = KalshiLiveOrderClient(env, opener=lambda *a, **k: self.fail("network called"))
         with self.assertRaises(LiveTradingDisabled):
             client.place_yes_bid("KXBTC15M-TEST", 10)
+
+    def test_emergency_stop_blocks_live_orders_by_default_and_when_active(self):
+        for value in (None, "ON", "1", "true"):
+            env = self.env.copy()
+            if value is None:
+                env.pop("LIVE_EMERGENCY_STOP", None)
+            else:
+                env["LIVE_EMERGENCY_STOP"] = value
+            with self.subTest(value=value):
+                with self.assertRaises(LiveTradingDisabled):
+                    KalshiLiveOrderClient(env, opener=lambda *a, **k: self.fail("network called")).place_yes_bid("KXBTC15M-TEST", 10)
 
     def test_live_orders_require_production_ack_exact_limits_and_persistent_db(self):
         for key, value in (

@@ -1,7 +1,7 @@
 name: Python checks
 on:
   push:
-    branches: [main, feature/demo-order-workflow]
+    branches: [main, feature/demo-order-workflow, feature/durable-free-ledger]
   pull_request:
     branches: [main]
 jobs:

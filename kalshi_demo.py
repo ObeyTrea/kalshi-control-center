@@ -20,6 +20,30 @@ class DemoConfigError(RuntimeError):
     pass
 
 
+def load_demo_private_key(pem: str):
+    """Parse PEM locally and return only the key object; never log or expose PEM text."""
+    try:
+        key = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
+    except (TypeError, ValueError):
+        raise DemoConfigError("Demo private key is not a valid unencrypted PEM key.") from None
+    if isinstance(key, ed25519.Ed25519PrivateKey):
+        return key
+    if isinstance(key, rsa.RSAPrivateKey):
+        if key.key_size < 2048:
+            raise DemoConfigError("RSA Demo key must be at least 2048 bits.")
+        return key
+    raise DemoConfigError("Unsupported Demo key type. Kalshi supports RSA and Ed25519.")
+
+
+def describe_key_type(key) -> str:
+    """Safe, non-secret key metadata for connection diagnostics."""
+    if isinstance(key, ed25519.Ed25519PrivateKey):
+        return "Ed25519"
+    if isinstance(key, rsa.RSAPrivateKey):
+        return f"RSA-{key.key_size}"
+    return "unsupported"
+
+
 class KalshiDemoClient:
     """Demo-only signed read client; Production credentials are never consulted."""
 
@@ -34,21 +58,23 @@ class KalshiDemoClient:
             raise DemoConfigError("Demo API credentials are not configured in Render.")
         return key_id, pem
 
+    def detected_key_type(self) -> str:
+        _, pem = self._credentials()
+        return describe_key_type(load_demo_private_key(pem))
+
     @staticmethod
     def _sign(pem, timestamp, method, path):
-        key = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
+        key = load_demo_private_key(pem)
         message = (timestamp + method + path.split("?", 1)[0]).encode("utf-8")
         if isinstance(key, ed25519.Ed25519PrivateKey):
             signature = key.sign(message)
-        elif isinstance(key, rsa.RSAPrivateKey):
+        else:
             signature = key.sign(
                 message,
                 padding.PSS(mgf=padding.MGF1(hashes.SHA256()),
                             salt_length=padding.PSS.DIGEST_LENGTH),
                 hashes.SHA256(),
             )
-        else:
-            raise ValueError("Unsupported API key type; use RSA or Ed25519.")
         return base64.b64encode(signature).decode("ascii")
 
     def _request(self, path, authenticated=True):
@@ -77,15 +103,17 @@ class KalshiDemoClient:
         return self._request("/markets?" + query, authenticated=False).get("markets", [])
 
     def account_snapshot(self):
+        key_type = self.detected_key_type()
         balance = self._request("/portfolio/balance")
         positions = self._request("/portfolio/positions?count_filter=position")
         return {
             "configured": True,
             "authenticated": True,
             "environment": "demo",
+            "key_type": key_type,
             "balance": balance,
             "positions": positions.get("market_positions", positions.get("positions", [])),
-            "message": "Kalshi Demo authentication is working. This connection is isolated from Production.",
+            "message": f"Kalshi Demo authentication is working ({key_type}). This connection is isolated from Production.",
         }
 
 
@@ -96,13 +124,19 @@ def demo_status(environ=None):
     if not configured:
         return {
             "configured": False, "authenticated": False, "environment": "demo",
+            "key_type": None,
             "message": "Add the separate Demo API Key ID and private key to Render. Production keys are not accepted here.",
         }
+    client = KalshiDemoClient(env)
     try:
-        return KalshiDemoClient(env).account_snapshot()
+        key_type = client.detected_key_type()
+        result = client.account_snapshot()
+        result["key_type"] = key_type
+        return result
     except Exception as exc:
         print("kalshi_demo_auth_error", type(exc).__name__)
         return {
             "configured": True, "authenticated": False, "environment": "demo",
+            "key_type": locals().get("key_type"),
             "message": str(exc) if isinstance(exc, DemoConfigError) else "Demo authentication failed. Verify the Demo key pair and its read permissions.",
         }

@@ -10,6 +10,7 @@ from html import escape
 from decimal import Decimal, InvalidOperation
 from paper_engine import PaperEngine, PaperOrder
 from btc_prediction import run_prediction, PredictionDataError
+from kalshi_demo import KalshiDemoClient, demo_status
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519
 
@@ -182,6 +183,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response(200, PAPER.status())
         if self.path == "/api/account/status":
             return self.json_response(200, private_account_snapshot())
+        if self.path == "/api/demo/status":
+            return self.json_response(200, demo_status())
+        if self.path == "/api/demo/markets":
+            try:
+                return self.json_response(200, {"markets": market_payload(KalshiDemoClient().public_markets())})
+            except Exception as exc:
+                print("kalshi_demo_market_error", type(exc).__name__)
+                return self.json_response(502, {"error": "Kalshi Demo public market feed unavailable"})
         if self.path not in ("/", "/index.html"):
             return self.send(404, "Not found")
 
@@ -208,6 +217,7 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <p id="feed">Connecting to Kalshi…</p>
 <p><strong>Real-money trading: DISABLED.</strong> This application does not send orders to Kalshi.</p>
 <p class="muted">Public market reads require no API key. Signals below describe observable spread/liquidity only; they are not forecasts or trade recommendations.</p></div>
+<div class="card"><h2>Kalshi Demo account · isolated connection</h2><p id="demoStatus" class="muted">Checking Demo credentials…</p><div class="grid"><div class="metric">Demo balance<b id="demoBalance">—</b></div><div class="metric">Demo positions<b id="demoPositions">—</b></div></div><p class="muted">Uses only KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY with Kalshi Demo hosts. No Production credentials or orders are used by this connection.</p><p id="demoFeed" class="muted">Demo market feed will be checked separately.</p></div>
 <div class="card"><h2>Kalshi account connection · read-only</h2><p id="accountStatus" class="muted">Checking configuration…</p><div class="grid"><div class="metric">Available balance<b id="accountBalance">—</b></div><div class="metric">Open positions<b id="accountPositions">—</b></div></div><p class="muted">Uses signed Kalshi API requests. No order, transfer, or account-write calls are included.</p></div>
 <div class="card"><h2>Paper risk controls</h2><div class="grid">
 <div class="metric">Max cost per paper trade<b>$0.50</b></div>
@@ -235,6 +245,7 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cents=n=>(Number(n)/100).toLocaleString(undefined,{style:'currency',currency:'USD'});
+async function loadDemo(){try{const r=await fetch("/api/demo/status");const d=await r.json();$("demoStatus").textContent=d.message;if(!d.authenticated){$("demoBalance").textContent="Not connected";$("demoPositions").textContent="—";}else{const b=d.balance||{};const v=b.balance_dollars??(b.balance!=null?(Number(b.balance)/100).toFixed(2):null);$("demoBalance").textContent=v==null?"—":"$"+Number(v).toFixed(2);$("demoPositions").textContent=Array.isArray(d.positions)?d.positions.length:"—";}const mr=await fetch("/api/demo/markets");if(!mr.ok)throw Error();const md=await mr.json();$("demoFeed").textContent="Demo public feed connected · "+md.markets.length+" open Demo markets.";}catch(e){$("demoFeed").textContent="Demo market feed unavailable; check Render logs.";}}
 async function loadAccount(){
  try{
   const r=await fetch('/api/account/status');const d=await r.json();
@@ -266,7 +277,7 @@ $('settle').addEventListener('submit',async e=>{e.preventDefault();const msg=$('
  try{const r=await fetch('/api/paper/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('settleTicker').value,outcome:$('outcome').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Settlement rejected');msg.textContent='Paper result recorded. P/L: '+cents(d.pnl_cents)+'.';msg.className='status ok';await loadPaper();}
  catch(err){msg.textContent=err.message;msg.className='status bad';}
 });
-async function refresh(){await Promise.all([loadMarkets(),loadPaper(),loadAccount(),loadBtcPrediction()]);}
+async function refresh(){await Promise.all([loadMarkets(),loadPaper(),loadAccount(),loadDemo(),loadBtcPrediction()]);}
 refresh();setInterval(refresh,60000);
 </script></body></html>"""
         self.send(200, page)

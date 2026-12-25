@@ -119,6 +119,7 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             def __init__(self, _url): self.inner = original_ledger(db_path)
             def reserve(self, *args): return self.inner.reserve(*args)
             def committed_today(self): return self.inner.committed_today()
+            def mark_outcome(self, *args, **kwargs): return self.inner.mark_outcome(*args, **kwargs)
         with patch("kalshi_live.DailyRiskLedger", TestLedger):
             result = self.client(opener).place_yes_bid("KXBTC15M-TEST", 20, 2)
         self.assertEqual(result["order_id"], "kalshi-1")
@@ -137,6 +138,7 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             def __init__(self, _url): self.inner = original_ledger(db_path)
             def reserve(self, *args): return self.inner.reserve(*args)
             def committed_today(self): return self.inner.committed_today()
+            def mark_outcome(self, *args, **kwargs): return self.inner.mark_outcome(*args, **kwargs)
         with patch("kalshi_live.DailyRiskLedger", TestLedger):
             with self.assertRaisesRegex(Exception, "outcome is unknown"):
                 self.client(timeout).place_yes_bid("KXBTC15M-TEST", 20)

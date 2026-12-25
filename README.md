@@ -68,7 +68,11 @@ print(engine.status())
 engine.settle("DEMO-TICKER", "yes")
 ```
 
-## BTC 15-minute read-only prediction test\n\nThe dashboard exposes `/api/btc/prediction-test` behind the same app password. `btc_prediction.py` selects the nearest closing open `KXBTC15M` market, reads its public order book, obtains BTC-USD spot and recent one-minute candles from Coinbase, estimates a normal-model YES probability, and compares it with the Kalshi midpoint. It never submits an order. Kalshi settlement uses the CF Benchmarks BRTI index; Coinbase is only a proxy, so this output is exploratory and not settlement-grade or validated. GitHub Actions runs the live public-data smoke test after unit tests.\n\nRun manually with `python btc_prediction.py`.\n\n## Readiness gates before any unattended trading
+## BTC 15-minute read-only prediction test\n\nThe dashboard exposes `/api/btc/prediction-test` behind the same app password. `btc_prediction.py` selects the nearest closing open `KXBTC15M` market, reads its public order book, obtains BTC-USD spot and recent one-minute candles from Coinbase, estimates a normal-model YES probability, and compares it with the Kalshi midpoint. It never submits an order. Kalshi settlement uses the CF Benchmarks BRTI index; Coinbase is only a proxy, so this output is exploratory and not settlement-grade or validated. GitHub Actions runs the live public-data smoke test after unit tests.\n\nRun manually with `python btc_prediction.py`.\n\n## Durable live-risk storage foundation
+
+For a no-cost PostgreSQL-backed risk ledger, follow [FREE_DURABLE_LEDGER_SETUP.md](FREE_DURABLE_LEDGER_SETUP.md). Production order configuration now rejects local SQLite paths and requires a managed PostgreSQL URL. This does not enable live orders; reconciliation and strategy validation remain mandatory.
+
+## Readiness gates before any unattended trading
 
 1. Implement a BTC 15-minute strategy with explicit entry/exit rules, no-lookahead data, fee and slippage assumptions, and out-of-sample evaluation.
 2. Backtest on timestamped historical observations and publish trade count, expectancy, drawdown, win rate, and sensitivity results. Do not infer edge from a small sample.

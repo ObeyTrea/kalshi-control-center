@@ -96,6 +96,15 @@ class DailyRiskLedger:
     def reserve(self, client_order_id: str, ticker: str, cents: int, daily_cap: int) -> None:
         if self._postgres is not None:
             return self._postgres.reserve(client_order_id, ticker, cents, daily_cap)
+
+    def mark_outcome(self, client_order_id: str, state: str, exchange_order_id: str | None = None,
+                     filled_count: str = "0", remaining_count: str | None = None,
+                     response_json: dict | None = None) -> None:
+        if self._postgres is not None:
+            return self._postgres.mark_outcome(
+                client_order_id, state, exchange_order_id, filled_count,
+                remaining_count, response_json
+            )
         day = time.strftime("%Y-%m-%d", time.gmtime())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -240,7 +249,8 @@ class KalshiLiveOrderClient:
             raise ValueError("client_order_id contains unsupported characters or is too long.")
 
         # Reserve before sending. A timeout remains reserved until manually reconciled.
-        DailyRiskLedger(db_path).reserve(order_id, ticker, cost_cents, daily_cap)
+        ledger = DailyRiskLedger(db_path)
+        ledger.reserve(order_id, ticker, cost_cents, daily_cap)
         body = {
             "ticker": ticker,
             "client_order_id": order_id,
@@ -253,9 +263,31 @@ class KalshiLiveOrderClient:
             "cancel_order_on_pause": True,
             "reduce_only": False,
         }
-        result = self._request("POST", ORDER_PATH, body)
+        try:
+            result = self._request("POST", ORDER_PATH, body)
+        except Exception as exc:
+            # Persist an explicit unknown outcome when possible. The reservation
+            # remains charged even if this update fails, so no automatic retry occurs.
+            try:
+                ledger.mark_outcome(order_id, "unknown", response_json={"error_type": type(exc).__name__})
+            except Exception:
+                pass
+            raise
         if not result.get("order_id"):
+            try:
+                ledger.mark_outcome(order_id, "unknown", response_json={"response": result})
+            except Exception:
+                pass
             raise KalshiAPIError("Kalshi did not return an order_id; reconcile account orders.")
+        # HTTP success is acceptance only; persist the exchange ID and fill state.
+        # A failure to persist this update is surfaced, while the original risk
+        # reservation remains in place for manual recovery.
+        ledger.mark_outcome(
+            order_id, "accepted", exchange_order_id=str(result["order_id"]),
+            filled_count=str(result.get("fill_count", "0")),
+            remaining_count=str(result.get("remaining_count", "")) or None,
+            response_json=result,
+        )
         return {
             "order_id": result["order_id"],
             "client_order_id": result.get("client_order_id", order_id),

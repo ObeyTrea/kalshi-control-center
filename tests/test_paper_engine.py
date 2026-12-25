@@ -46,19 +46,19 @@ class PaperEngineSafetyTests(unittest.TestCase):
         self.engine.place(PaperOrder("TICKER-B", "yes", 50))
         self.engine.place(PaperOrder("TICKER-C", "yes", 50))
         self.engine.place(PaperOrder("TICKER-D", "yes", 50))
-        with self.assertRaisesRegex(ValueError, "daily paper loss"):
+        with self.assertRaisesRegex(ValueError, "daily cap"):
             self.engine.place(PaperOrder("TICKER-E", "yes", 1))
 
     def test_settlement_win_loss_and_duplicate_settlement(self):
-        self.engine.place(PaperOrder("TICKER-A", "yes", 30, 2))
+        self.engine.place(PaperOrder("TICKER-A", "yes", 25, 2))
         win = self.engine.settle("TICKER-A", "yes")
-        self.assertEqual(win["pnl_cents"], 140)
+        self.assertEqual(win["pnl_cents"], 150)
         self.assertTrue(win["settled"])
         with self.assertRaisesRegex(ValueError, "No unsettled"):
             self.engine.settle("TICKER-A", "yes")
-        self.engine.place(PaperOrder("TICKER-B", "no", 30, 2))
+        self.engine.place(PaperOrder("TICKER-B", "no", 25, 2))
         loss = self.engine.settle("TICKER-B", "yes")
-        self.assertEqual(loss["pnl_cents"], -60)
+        self.assertEqual(loss["pnl_cents"], -50)
 
     def test_paper_history_persists_across_engine_instances(self):
         self.engine.place(PaperOrder("TICKER-A", "yes", 10))

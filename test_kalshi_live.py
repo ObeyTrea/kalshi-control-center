@@ -12,6 +12,7 @@ from kalshi_live import (
 class LiveSafetyTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self.tmp.name, "risk.db")
         self.env = {
             "LIVE_TRADING_ENABLED": "1",
             "LIVE_EMERGENCY_STOP": "OFF",
@@ -21,7 +22,7 @@ class LiveSafetyTests(unittest.TestCase):
             "KALSHI_PRIVATE_KEY": "not-used-unless-requested",
             "LIVE_MAX_TRADE_CENTS": "50",
             "LIVE_DAILY_RISK_CAP_CENTS": "200",
-            "LIVE_RISK_DB": os.path.join(self.tmp.name, "risk.db"),
+            "LIVE_RISK_DB": "postgresql://unit:test@localhost/kalshi_test",
         }
 
     def tearDown(self):
@@ -53,7 +54,7 @@ class LiveSafetyTests(unittest.TestCase):
             client.place_yes_bid("KXBTC15M-TEST", 51, "1")
 
     def test_daily_committed_risk_cap(self):
-        ledger = DailyRiskLedger(self.env["LIVE_RISK_DB"])
+        ledger = DailyRiskLedger(self.db)
         ledger.reserve("a", "KXBTC15M-TEST", 150, 200)
         with self.assertRaises(RiskLimitError):
             ledger.reserve("b", "KXBTC15M-TEST2", 51, 200)

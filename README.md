@@ -1,31 +1,63 @@
-# Kalshi Demo Monitor + Paper Engine
+# Kalshi Control Center — monitored paper-trading build
 
-Read-only demo market monitor plus a local SQLite paper-execution engine.
+This repository currently provides a password-protected web monitor, public Kalshi market reads, optional authenticated read-only account snapshots, and a local SQLite paper ledger.
 
-## Safety boundary
-- Market reads use Kalshi's dedicated demo read API host only.
-- Paper orders are local SQLite records; no Kalshi order endpoint is called.
-- No production API host, account private key, or live order permission is present.
-- Per-paper-trade cost is capped at 50 cents; daily realized paper loss stop is 2 dollars.
-- Duplicate unsettled positions per ticker are blocked.
-- Live trading is not implemented or enabled.
+## Current operating boundary
 
-## Run
+- **Production real-money orders are OFF.** The production order client in `kalshi_live.py` is isolated and is not imported or called by `app.py`.
+- The app does not yet have a validated BTC 15-minute directional strategy, a historical backtest with fees/slippage, an automated scheduler, or a Demo order lifecycle wired into the dashboard.
+- The current dashboard's tight/wide spread labels are liquidity observations only. They are not predictive signals and must not trigger orders.
+- Paper trading is local simulation only. The paper engine caps each position's total cost at $0.50, enforces a $2.00 daily worst-case paper-loss limit, and blocks duplicate unsettled tickers.
+- SQLite on Render's free filesystem is ephemeral. Do not treat it as durable risk state or production-grade order accounting.
+- Never put API credentials in GitHub or chat. Configure secrets only in the hosting provider's encrypted environment settings.
+
+## Kalshi API environment rules
+
+Kalshi separates Demo and Production credentials and hosts. Every GET, including authenticated reads, belongs on the environment's read host. POST/PUT/DELETE belong on that environment's trading host.
+
+| Environment | GET/read host | Order/write host |
+|---|---|---|
+| Demo | `https://external-api-read.demo.kalshi.co/trade-api/v2` | `https://external-api.demo.kalshi.co/trade-api/v2` |
+| Production | `https://external-api-read.kalshi.com/trade-api/v2` | `https://external-api.kalshi.com/trade-api/v2` |
+
+Order submission uses the current V2 endpoint `POST /portfolio/events/orders`. A successful HTTP 201 means accepted, not necessarily filled; callers must reconcile `fill_count` and `remaining_count`.
+
+## Run locally
+
 ```bash
+python -m pip install -r requirements.txt
+python -m py_compile app.py paper_engine.py kalshi_live.py test_*.py
+python -m unittest discover -v
 python app.py
 ```
-Open http://localhost:10000. Health endpoint: /healthz.
 
-## Paper engine
+Open `http://localhost:10000`. Configure `APP_PASSWORD` before exposing the app. The health endpoint is `/healthz`.
+
+## Paper engine example
+
 ```python
 from paper_engine import PaperEngine, PaperOrder
+
 engine = PaperEngine()
 engine.place(PaperOrder("DEMO-TICKER", "yes", 25, 2))
 print(engine.status())
+# Settle only after independently confirming the official market outcome:
+engine.settle("DEMO-TICKER", "yes")
 ```
-Settlement is deliberately explicit: call `engine.settle(ticker, "yes" or "no")` after independently determining the outcome.
 
-## Render
-Python; build: `pip install -r requirements.txt`; start: `python app.py`; health check: `/healthz`.
+## Readiness gates before any unattended trading
 
-This is not yet a strategy-driven unattended trading bot. Automated strategy signals, data validation, position sizing, scheduled evaluation, and demo API order execution would require a separate design and end-to-end demo-account tests. No credentials are needed for this paper-only mode.
+1. Implement a BTC 15-minute strategy with explicit entry/exit rules, no-lookahead data, fee and slippage assumptions, and out-of-sample evaluation.
+2. Backtest on timestamped historical observations and publish trade count, expectancy, drawdown, win rate, and sensitivity results. Do not infer edge from a small sample.
+3. Implement a Demo-only order adapter using Demo credentials and the current V2 schema.
+4. Test accepted, rejected, partially filled, unfilled IOC, timeout/unknown outcome, duplicate client order ID, cancel, and restart/reconciliation cases against Demo.
+5. Add persistent storage, fill/settlement reconciliation, open-order and position limits, idempotency, emergency stop, and monitoring/alerts.
+6. Have the operator explicitly confirm the live risk limits before a separate Production release. No Production release is part of this build.
+
+## Deployment
+
+Render settings: Python, build command `pip install -r requirements.txt`, start command `python app.py`, health check `/healthz`. Configure a strong `APP_PASSWORD` in Render environment settings. On the current free plan, local SQLite files may be lost on restart/redeploy; persistent risk accounting requires durable storage.
+
+## Test scope
+
+GitHub Actions compiles the application, paper engine, isolated order module, and all test modules, then runs unittest discovery. Network order tests must use mocks unless explicitly run against a dedicated Kalshi Demo account.

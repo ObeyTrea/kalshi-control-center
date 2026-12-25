@@ -224,8 +224,10 @@ class KalshiLiveOrderClient:
         if max_trade != MAX_ORDER_CENTS or daily_cap != MAX_DAILY_RISK_CENTS:
             raise LiveTradingDisabled("Live risk limits must be exactly 50 cents per order and 200 cents daily.")
         db_path = self.env.get("LIVE_RISK_DB", "").strip()
-        if not db_path:
-            raise LiveTradingDisabled("Persistent LIVE_RISK_DB is required before live orders.")
+        if not db_path.startswith(("postgres://", "postgresql://")):
+            raise LiveTradingDisabled(
+                "A managed PostgreSQL LIVE_RISK_DB URL is required; local Render filesystem storage is not durable."
+            )
         return key_id, private_pem, db_path, max_trade, daily_cap
 
     @staticmethod

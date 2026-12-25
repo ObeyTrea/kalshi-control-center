@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import time
+from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -53,9 +54,17 @@ class KalshiDemoClient:
 
     def _credentials(self):
         key_id = self.env.get("KALSHI_DEMO_API_KEY_ID", "").strip()
-        pem = self.env.get("KALSHI_DEMO_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+        key_path = self.env.get("KALSHI_DEMO_PRIVATE_KEY_PATH", "").strip()
+        pem = ""
+        if key_path:
+            try:
+                pem = Path(key_path).read_text(encoding="utf-8").strip()
+            except OSError:
+                raise DemoConfigError("Demo private-key secret file is not readable at the configured path.") from None
+        if not pem:
+            pem = self.env.get("KALSHI_DEMO_PRIVATE_KEY", "").replace("\\n", "\n").strip()
         if not key_id or not pem:
-            raise DemoConfigError("Demo API credentials are not configured in Render.")
+            raise DemoConfigError("Demo API Key ID and private key are not configured. Add the key as a Render Secret File or environment value.")
         return key_id, pem
 
     def detected_key_type(self) -> str:
@@ -119,8 +128,9 @@ class KalshiDemoClient:
 
 def demo_status(environ=None):
     env = environ if environ is not None else os.environ
+    key_path = env.get("KALSHI_DEMO_PRIVATE_KEY_PATH", "").strip()
     configured = bool(env.get("KALSHI_DEMO_API_KEY_ID", "").strip() and
-                      env.get("KALSHI_DEMO_PRIVATE_KEY", "").strip())
+                      (key_path or env.get("KALSHI_DEMO_PRIVATE_KEY", "").strip()))
     if not configured:
         return {
             "configured": False, "authenticated": False, "environment": "demo",

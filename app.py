@@ -46,22 +46,47 @@ def kalshi_private_get(path):
     with urllib.request.urlopen(request, timeout=15) as response:
         return json.loads(response.read().decode("utf-8"))
 
-def private_account_snapshot():
-    key_id = os.environ.get("KALSHI_API_KEY_ID", "").strip()
+def production_key_status():
+    """Report safe setup diagnostics; never return or log key material."""
+    key_id_present = bool(os.environ.get("KALSHI_API_KEY_ID", "").strip())
     key_path = os.environ.get("KALSHI_PRIVATE_KEY_PATH", "").strip()
-    has_pem = bool(os.environ.get("KALSHI_PRIVATE_KEY", "").strip() or key_path)
-    if not key_id or not has_pem:
-        return {"configured": False, "authenticated": False, "message": "Add the Production API Key ID and matching private key (Render Secret File path or environment value) to connect."}
+    env_pem = os.environ.get("KALSHI_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+    source = "environment" if env_pem else ("secret_file" if key_path else "missing")
+    pem = env_pem
+    if not pem and key_path:
+        try:
+            with open(key_path, "r", encoding="utf-8") as key_file:
+                pem = key_file.read().strip()
+        except FileNotFoundError:
+            return {"key_id_present": key_id_present, "key_source": "secret_file", "key_file_present": False, "key_format_valid": False, "ready_to_test": False, "expected_path": key_path, "message": "Production key file is not mounted. Add the matching PEM as a Render Secret File using the exact filename shown below."}
+        except OSError:
+            return {"key_id_present": key_id_present, "key_source": "secret_file", "key_file_present": False, "key_format_valid": False, "ready_to_test": False, "expected_path": key_path, "message": "Production key file cannot be read. Check the Secret File mount and filename."}
+    if not key_id_present or not pem:
+        return {"key_id_present": key_id_present, "key_source": source, "key_file_present": bool(pem), "key_format_valid": False, "ready_to_test": False, "expected_path": key_path or None, "message": "Production API Key ID or private key is missing."}
+    try:
+        key = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
+        supported = isinstance(key, (ed25519.Ed25519PrivateKey,)) or hasattr(key, "key_size")
+        if not supported:
+            raise ValueError("Unsupported key type")
+        return {"key_id_present": True, "key_source": source, "key_file_present": True, "key_format_valid": True, "ready_to_test": True, "expected_path": key_path or None, "message": "Key file is present and PEM parsing succeeded. Next, verify the key pair with a read-only Kalshi request."}
+    except Exception:
+        return {"key_id_present": key_id_present, "key_source": source, "key_file_present": bool(pem), "key_format_valid": False, "ready_to_test": False, "expected_path": key_path or None, "message": "Private key file was found, but its PEM format could not be parsed. Confirm it is the original matching private-key file."}
+
+
+def private_account_snapshot():
+    status = production_key_status()
+    if not status["ready_to_test"]:
+        return {"configured": False, "authenticated": False, "setup": status, "message": status["message"]}
     try:
         balance = kalshi_private_get("/portfolio/balance")
         positions = kalshi_private_get("/portfolio/positions?count_filter=position")
-        return {"configured": True, "authenticated": True, "balance": balance, "positions": positions.get("market_positions", positions.get("positions", [])), "message": "Authenticated read-only account connection is working."}
+        return {"configured": True, "authenticated": True, "setup": status, "balance": balance, "positions": positions.get("market_positions", positions.get("positions", [])), "message": "Authenticated read-only account connection is working."}
     except urllib.error.HTTPError as exc:
         print("kalshi_auth_http_error", exc.code)
-        return {"configured": True, "authenticated": False, "message": "Kalshi rejected the account request. Check that the Key ID and private key match, the key is for production, and it has read permissions."}
+        return {"configured": True, "authenticated": False, "setup": status, "message": "Kalshi rejected the read-only account request. Confirm the Production Key ID and PEM are a matching pair and the key has account-read permission."}
     except Exception as exc:
         print("kalshi_auth_error", type(exc).__name__)
-        return {"configured": True, "authenticated": False, "message": "Account connection failed. Check the private key format and Render environment settings."}
+        return {"configured": True, "authenticated": False, "setup": status, "message": "Read-only account check failed. Check the service logs for the error type; key contents are never logged."}
 
 def get_open_markets():
     query = urllib.parse.urlencode({"limit": 100, "status": "open"})
@@ -230,7 +255,7 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <p><strong>Real-money trading: DISABLED.</strong> This application does not send orders to Kalshi.</p>
 <p class="muted">Public market reads require no API key. Signals below describe observable spread/liquidity only; they are not forecasts or trade recommendations.</p></div>
 <div class="card"><h2>Kalshi Demo account · isolated connection</h2><p id="demoStatus" class="muted">Checking Demo credentials…</p><div class="grid"><div class="metric">Demo balance<b id="demoBalance">—</b></div><div class="metric">Demo positions<b id="demoPositions">—</b></div></div><p class="muted">Uses only KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY with Kalshi Demo hosts. No Production credentials or orders are used by this connection.</p><p id="demoFeed" class="muted">Demo market feed will be checked separately.</p></div>
-<div class="card"><h2>Kalshi account connection · read-only</h2><p id="accountStatus" class="muted">Checking configuration…</p><div class="grid"><div class="metric">Available balance<b id="accountBalance">—</b></div><div class="metric">Open positions<b id="accountPositions">—</b></div></div><p class="muted">Uses signed Kalshi API requests. No order, transfer, or account-write calls are included.</p></div>
+<div class="card"><h2>Kalshi Production account · read-only setup</h2><p id="accountStatus" class="muted">Checking configuration…</p><div class="grid"><div class="metric">Available balance<b id="accountBalance">—</b></div><div class="metric">Open positions<b id="accountPositions">—</b></div></div><p class="muted">This connection only reads account balance and positions. It cannot place, cancel, or modify orders.</p><h3>Secure private-key file checklist</h3><ol><li>In Render, open this service → Environment → Secret Files.</li><li>Add the original Production private key file. Do not paste its contents into this app, ChatGPT, GitHub, or a normal environment variable.</li><li>Set the Secret File filename to <code>kalshi_production_private_key.pem</code>.</li><li>Its mounted path must be <code>/etc/secrets/kalshi_production_private_key.pem</code>. The app is configured to check that exact path.</li><li>Keep <code>KALSHI_API_KEY_ID</code> set to the matching Production API Key ID. Save and redeploy, then refresh this page.</li></ol><p id="keySetup" class="status muted">Checking private-key file…</p><p class="muted">The app checks file presence and PEM format without displaying or transmitting the key. A successful format check is not proof that the key matches; the read-only account test below must succeed. Render Secret Files are managed in Render, not uploaded through this page.</p></div>
 <div class="card"><h2>Paper risk controls</h2><div class="grid">
 <div class="metric">Max cost per paper trade<b>$0.50</b></div>
 <div class="metric">Daily loss limit<b>$2.00</b></div>
@@ -262,6 +287,9 @@ async function loadAccount(){
  try{
   const r=await fetch('/api/account/status');const d=await r.json();
   $('accountStatus').textContent=d.message;
+  const s=d.setup||{};
+  $('keySetup').textContent='Key ID: '+(s.key_id_present?'present':'missing')+' · File: '+(s.key_file_present?'present':'missing')+' · PEM format: '+(s.key_format_valid?'valid':'not verified')+' · Source: '+(s.key_source||'unknown')+(s.expected_path?' · Expected path: '+s.expected_path:'');
+  $('keySetup').className='status '+(s.ready_to_test?'ok':'bad');
   if(!d.authenticated){$('accountBalance').textContent='Not connected';$('accountPositions').textContent='—';return;}
   const bal=d.balance||{};
   const val=bal.balance_dollars??(bal.balance!=null?(Number(bal.balance)/100).toFixed(2):null);

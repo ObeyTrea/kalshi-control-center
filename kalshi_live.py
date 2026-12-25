@@ -13,7 +13,7 @@ import re
 import sqlite3
 import time
 import uuid
-from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -28,6 +28,8 @@ PRODUCTION_BASE = "https://external-api.kalshi.com/trade-api/v2"
 ORDER_PATH = "/trade-api/v2/portfolio/events/orders"
 MAX_ORDER_CENTS = 50
 MAX_DAILY_RISK_CENTS = 200
+# Until fills/positions are reconciled, never recycle reserved risk across days.
+MAX_LIFETIME_COMMITTED_CENTS = 200
 
 
 class LiveTradingDisabled(RuntimeError):
@@ -95,10 +97,19 @@ class DailyRiskLedger:
                 "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk WHERE day=?",
                 (day,),
             ).fetchone()
-            used = int(row[0])
-            if used + cents > daily_cap:
+            used_today = int(row[0])
+            lifetime_row = db.execute(
+                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk"
+            ).fetchone()
+            used_lifetime = int(lifetime_row[0])
+            if used_today + cents > daily_cap:
                 raise RiskLimitError(
-                    f"Daily committed-risk cap would be exceeded ({used}+{cents}>{daily_cap} cents)"
+                    f"Daily committed-risk cap would be exceeded ({used_today}+{cents}>{daily_cap} cents)"
+                )
+            if used_lifetime + cents > MAX_LIFETIME_COMMITTED_CENTS:
+                raise RiskLimitError(
+                    "Conservative lifetime exposure reserve is exhausted; reconcile and review "
+                    "all prior orders before increasing this limit."
                 )
             db.execute(
                 "INSERT INTO live_risk(day, client_order_id, ticker, committed_cents, created_at) "
@@ -208,7 +219,9 @@ class KalshiLiveOrderClient:
         qty = _decimal(count, "count")
         if qty <= 0 or qty > 50 or qty != qty.quantize(Decimal("0.01")):
             raise ValueError("count must be greater than 0 and no more than 50, in 0.01 increments.")
-        cost_cents = int((qty * Decimal(price_cents)).to_integral_value(rounding=ROUND_DOWN))
+        # Round risk UP to the next cent so fractional-cent quantities cannot
+        # understate the amount reserved in the ledger.
+        cost_cents = int((qty * Decimal(price_cents)).to_integral_value(rounding=ROUND_CEILING))
         if cost_cents <= 0 or cost_cents > max_trade:
             raise RiskLimitError(f"Order cost {cost_cents} cents exceeds the 50-cent per-order cap.")
         order_id = client_order_id or str(uuid.uuid4())

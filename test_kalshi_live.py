@@ -60,10 +60,10 @@ class LiveSafetyTests(unittest.TestCase):
             ledger.reserve("b", "KXBTC15M-TEST2", 51, 200)
 
     def test_lifetime_reserve_does_not_reset_at_midnight(self):
-        ledger = DailyRiskLedger(self.env["LIVE_RISK_DB"])
+        ledger = DailyRiskLedger(self.db)
         ledger.reserve("a", "KXBTC15M-TEST", 150, 200)
         # Simulate a prior-day reservation: unresolved exposure must still count.
-        with sqlite3.connect(self.env["LIVE_RISK_DB"]) as db:
+        with sqlite3.connect(self.db) as db:
             db.execute("UPDATE live_risk SET day='2000-01-01'")
         with self.assertRaises(RiskLimitError):
             ledger.reserve("b", "KXBTC15M-TEST2", 51, 200)

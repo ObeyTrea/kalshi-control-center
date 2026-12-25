@@ -23,3 +23,5 @@ jobs:
         run: python -m py_compile app.py paper_engine.py kalshi_live.py test_*.py
       - name: Run complete unit test suite
         run: python -m unittest discover -v
+      - name: Run live read-only BTC prediction smoke test
+        run: python btc_prediction.py

@@ -19,11 +19,20 @@ PAPER = PaperEngine()
 RATE = {}
 
 
+def production_private_pem():
+    # Prefer Render Secret File; allow env-var PEM as a compatibility fallback.
+    key_path = os.environ.get("KALSHI_PRIVATE_KEY_PATH", "").strip()
+    if key_path:
+        with open(key_path, "r", encoding="utf-8") as key_file:
+            return key_file.read().strip()
+    return os.environ.get("KALSHI_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+
+
 def kalshi_private_get(path):
     key_id = os.environ.get("KALSHI_API_KEY_ID", "").strip()
-    pem = os.environ.get("KALSHI_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+    pem = production_private_pem()
     if not key_id or not pem:
-        raise RuntimeError("Kalshi API credentials are not configured")
+        raise RuntimeError("Kalshi Production API Key ID and private key are not configured")
     private_key = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
     timestamp = str(int(time.time() * 1000))
     signed_path = "/trade-api/v2" + path.split("?", 1)[0]
@@ -38,8 +47,11 @@ def kalshi_private_get(path):
         return json.loads(response.read().decode("utf-8"))
 
 def private_account_snapshot():
-    if not os.environ.get("KALSHI_API_KEY_ID") or not os.environ.get("KALSHI_PRIVATE_KEY"):
-        return {"configured": False, "authenticated": False, "message": "Add your read-only Kalshi API Key ID and private key in Render Environment to connect."}
+    key_id = os.environ.get("KALSHI_API_KEY_ID", "").strip()
+    key_path = os.environ.get("KALSHI_PRIVATE_KEY_PATH", "").strip()
+    has_pem = bool(os.environ.get("KALSHI_PRIVATE_KEY", "").strip() or key_path)
+    if not key_id or not has_pem:
+        return {"configured": False, "authenticated": False, "message": "Add the Production API Key ID and matching private key (Render Secret File path or environment value) to connect."}
     try:
         balance = kalshi_private_get("/portfolio/balance")
         positions = kalshi_private_get("/portfolio/positions?count_filter=position")

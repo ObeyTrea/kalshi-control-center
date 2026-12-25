@@ -120,7 +120,17 @@ class KalshiLiveOrderClient:
         if self.env.get("LIVE_RISK_ACK") != "I_ACCEPT_LIVE_RISK_LIMITS":
             raise LiveTradingDisabled("Explicit live-risk acknowledgement is missing.")
         key_id = self.env.get("KALSHI_API_KEY_ID", "").strip()
-        private_pem = self.env.get("KALSHI_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+        # Match the dashboard's secure Render Secret File configuration.
+        # Never log or return PEM contents.
+        key_path = self.env.get("KALSHI_PRIVATE_KEY_PATH", "").strip()
+        private_pem = ""
+        if key_path:
+            try:
+                private_pem = Path(key_path).read_text(encoding="utf-8").strip()
+            except OSError:
+                raise LiveTradingDisabled("Production private-key Secret File is not readable.") from None
+        if not private_pem:
+            private_pem = self.env.get("KALSHI_PRIVATE_KEY", "").replace("\\n", "\n").strip()
         if not key_id or not private_pem:
             raise LiveTradingDisabled("Production Kalshi API credentials are not configured.")
         try:

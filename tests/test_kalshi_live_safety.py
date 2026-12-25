@@ -67,6 +67,7 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             ("LIVE_MAX_TRADE_CENTS", "51"),
             ("LIVE_DAILY_RISK_CAP_CENTS", "201"),
             ("LIVE_RISK_DB", ""),
+            ("LIVE_RISK_DB", "/tmp/live-risk.db"),
         ):
             env = self.env.copy()
             env[key] = value
@@ -131,8 +132,9 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             calls.append(1)
             raise TimeoutError("simulated timeout")
         original_ledger = DailyRiskLedger
+        db_path = self.db
         class TestLedger:
-            def __init__(self, _url): self.inner = original_ledger(self.db)
+            def __init__(self, _url): self.inner = original_ledger(db_path)
             def reserve(self, *args): return self.inner.reserve(*args)
             def committed_today(self): return self.inner.committed_today()
         with patch("kalshi_live.DailyRiskLedger", TestLedger):

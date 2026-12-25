@@ -28,7 +28,8 @@ Order submission uses the current V2 endpoint `POST /portfolio/events/orders`. A
 The dashboard has a separate Demo connection panel. Configure these Render environment variables using a key created inside the Demo account at https://demo.kalshi.co/:
 
 - `KALSHI_DEMO_API_KEY_ID`: Demo API Key ID
-- `KALSHI_DEMO_PRIVATE_KEY`: matching Demo private key PEM (store as a secret; use literal newlines or escaped `\\n`)
+- `KALSHI_DEMO_PRIVATE_KEY_PATH`: `/etc/secrets/kalshi_demo_private_key.pem`
+- Upload the matching Demo private key as a Render Secret File named exactly `kalshi_demo_private_key.pem` (not as an environment-variable name). Render mounts it at `/etc/secrets/kalshi_demo_private_key.pem`. The legacy `KALSHI_DEMO_PRIVATE_KEY` environment variable is supported only as a fallback; never commit or paste the PEM into GitHub or chat.
 
 The Demo adapter uses only the Demo read host `https://external-api-read.demo.kalshi.co/trade-api/v2`. It never falls back to `KALSHI_API_KEY_ID` or `KALSHI_PRIVATE_KEY`, and it never sends orders. The Demo dashboard checks authenticated balance/positions and the public Demo market feed. Production remains separate and real-money trading remains disabled. The operator must create and configure Demo credentials; the app cannot create or recover the private key.
 

@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 from decimal import Decimal, InvalidOperation
 from paper_engine import PaperEngine, PaperOrder
+from btc_prediction import run_prediction, PredictionDataError
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519
 
@@ -169,6 +170,14 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("market_feed_error", type(exc).__name__, str(exc)[:250])
                 return self.json_response(502, {"error": "Kalshi public market feed unavailable"})
+        if self.path == "/api/btc/prediction-test":
+            try:
+                return self.json_response(200, run_prediction())
+            except (PredictionDataError, ValueError, KeyError) as exc:
+                return self.json_response(503, {"error": str(exc), "real_orders_sent": False})
+            except Exception as exc:
+                print("btc_prediction_error", type(exc).__name__, str(exc)[:250])
+                return self.json_response(502, {"error": "BTC prediction data unavailable", "real_orders_sent": False})
         if self.path == "/api/paper/status":
             return self.json_response(200, PAPER.status())
         if self.path == "/api/account/status":
@@ -206,7 +215,7 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <div class="metric">Open paper positions<b id="open">—</b></div>
 <div class="metric">Today's worst-case P/L<b id="worst">—</b></div>
 </div><p class="muted">Worst-case P/L includes realized results plus the full cost at risk in today's unsettled paper positions.</p></div>
-<div class="card"><h2>Open Kalshi markets</h2><table><thead><tr><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last</th><th>Volume</th><th>Observation</th></tr></thead><tbody id="markets"><tr><td colspan="6">Loading…</td></tr></tbody></table>
+<div class="card"><h2>BTC 15-minute prediction test · READ ONLY</h2><p id="btcPrediction" class="muted">Running prediction test…</p><p id="btcPredictionDetails" class="muted">No orders are sent. Coinbase spot is a proxy for Kalshi’s CF Benchmarks settlement index.</p></div>\n<div class="card"><h2>Open Kalshi markets</h2><table><thead><tr><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last</th><th>Volume</th><th>Observation</th></tr></thead><tbody id="markets"><tr><td colspan="6">Loading…</td></tr></tbody></table>
 <p><small>Reloads every 60 seconds. REST market data can be briefly delayed; it is not an executable quote.</small></p></div>
 <div class="card"><h2>Record a paper trade</h2>
 <p class="muted">This only writes to the app's paper ledger. It never submits a Kalshi order. Enter a real ticker copied from the market list.</p>
@@ -244,7 +253,7 @@ async function loadMarkets(){
   $('markets').innerHTML=d.markets.map(m=>'<tr><td><b>'+esc(m.title)+'</b><br><small><code>'+esc(m.ticker)+'</code></small></td><td>'+esc(m.yes_bid)+'</td><td>'+esc(m.yes_ask)+'</td><td>'+esc(m.last)+'</td><td>'+esc(m.volume)+'</td><td><b>'+esc(m.signal)+'</b><br><small>'+esc(m.reason)+'</small></td></tr>').join('')||'<tr><td colspan="6">No open markets returned.</td></tr>';
  }catch(e){$('feed').textContent='Market feed unavailable. Refresh shortly or check service logs.';$('markets').innerHTML='<tr><td colspan="6">Unable to load public markets.</td></tr>';}
 }
-async function loadPaper(){
+async function loadBtcPrediction(){\n try{const r=await fetch("/api/btc/prediction-test");const d=await r.json();if(!r.ok)throw Error(d.error||"Prediction unavailable");$("btcPrediction").textContent=d.direction+" · model YES "+(d.model_yes_probability*100).toFixed(1)+"% · Kalshi midpoint "+(d.market_midpoint_probability*100).toFixed(1)+"%";$("btcPredictionDetails").textContent=d.market_ticker+" · "+d.seconds_left+"s left · target $"+d.target_price_usd.toLocaleString()+" · Coinbase $"+d.coinbase_spot_usd.toLocaleString()+" · model gap "+(d.model_minus_market*100).toFixed(1)+" percentage points. "+d.settlement_basis_warning+" "+d.model_warning;}catch(e){$("btcPrediction").textContent="TEST NOT AVAILABLE: "+e.message;$("btcPredictionDetails").textContent="No trade was submitted.";}\n}\nasync function loadPaper(){
  const r=await fetch('/api/paper/status');const d=await r.json();
  $('open').textContent=d.open_positions;$('worst').textContent=cents(d.daily_worst_case_pnl_cents);
  $('history').innerHTML=d.history.map(t=>'<tr><td><code>'+esc(t.ticker)+'</code></td><td>'+esc(t.side.toUpperCase())+'</td><td>'+t.price_cents+'¢</td><td>'+t.quantity+'</td><td>'+cents(t.cost_cents)+'</td><td>'+(t.settled?'Settled':'Open')+'</td><td>'+(t.settled?cents(t.pnl_cents):'—')+'</td></tr>').join('')||'<tr><td colspan="7">No paper trades recorded.</td></tr>';
@@ -257,7 +266,7 @@ $('settle').addEventListener('submit',async e=>{e.preventDefault();const msg=$('
  try{const r=await fetch('/api/paper/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('settleTicker').value,outcome:$('outcome').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Settlement rejected');msg.textContent='Paper result recorded. P/L: '+cents(d.pnl_cents)+'.';msg.className='status ok';await loadPaper();}
  catch(err){msg.textContent=err.message;msg.className='status bad';}
 });
-async function refresh(){await Promise.all([loadMarkets(),loadPaper(),loadAccount()]);}
+async function refresh(){await Promise.all([loadMarkets(),loadPaper(),loadAccount(),loadBtcPrediction()]);}
 refresh();setInterval(refresh,60000);
 </script></body></html>"""
         self.send(200, page)

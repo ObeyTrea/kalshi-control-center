@@ -47,20 +47,27 @@ def kalshi_private_get(path):
         return json.loads(response.read().decode("utf-8"))
 
 def production_key_status():
-    """Report safe setup diagnostics; never return or log key material."""
+    """Report safe setup diagnostics using the exact same key-source precedence as the request signer."""
     key_id_present = bool(os.environ.get("KALSHI_API_KEY_ID", "").strip())
     key_path = os.environ.get("KALSHI_PRIVATE_KEY_PATH", "").strip()
     env_pem = os.environ.get("KALSHI_PRIVATE_KEY", "").replace("\\n", "\n").strip()
-    source = "environment" if env_pem else ("secret_file" if key_path else "missing")
-    pem = env_pem
-    if not pem and key_path:
+
+    # Match production_private_pem(): when a Secret File path is configured,
+    # it is authoritative. Never report an env PEM as ready while requests
+    # are actually attempting to load a different file.
+    if key_path:
+        source = "secret_file"
         try:
             with open(key_path, "r", encoding="utf-8") as key_file:
                 pem = key_file.read().strip()
         except FileNotFoundError:
-            return {"key_id_present": key_id_present, "key_source": "secret_file", "key_file_present": False, "key_format_valid": False, "ready_to_test": False, "expected_path": key_path, "message": "Production key file is not mounted. Add the matching PEM as a Render Secret File using the exact filename shown below."}
+            return {"key_id_present": key_id_present, "key_source": source, "key_file_present": False, "key_format_valid": False, "ready_to_test": False, "expected_path": key_path, "message": "Production key file is not mounted. Add the matching PEM as a Render Secret File using the exact filename shown below."}
         except OSError:
-            return {"key_id_present": key_id_present, "key_source": "secret_file", "key_file_present": False, "key_format_valid": False, "ready_to_test": False, "expected_path": key_path, "message": "Production key file cannot be read. Check the Secret File mount and filename."}
+            return {"key_id_present": key_id_present, "key_source": source, "key_file_present": False, "key_format_valid": False, "ready_to_test": False, "expected_path": key_path, "message": "Production key file cannot be read. Check the Secret File mount and filename."}
+    else:
+        source = "environment" if env_pem else "missing"
+        pem = env_pem
+
     if not key_id_present or not pem:
         return {"key_id_present": key_id_present, "key_source": source, "key_file_present": bool(pem), "key_format_valid": False, "ready_to_test": False, "expected_path": key_path or None, "message": "Production API Key ID or private key is missing."}
     try:
@@ -71,7 +78,6 @@ def production_key_status():
         return {"key_id_present": True, "key_source": source, "key_file_present": True, "key_format_valid": True, "ready_to_test": True, "expected_path": key_path or None, "message": "Key file is present and PEM parsing succeeded. Next, verify the key pair with a read-only Kalshi request."}
     except Exception:
         return {"key_id_present": key_id_present, "key_source": source, "key_file_present": bool(pem), "key_format_valid": False, "ready_to_test": False, "expected_path": key_path or None, "message": "Private key file was found, but its PEM format could not be parsed. Confirm it is the original matching private-key file."}
-
 
 def private_account_snapshot():
     status = production_key_status()

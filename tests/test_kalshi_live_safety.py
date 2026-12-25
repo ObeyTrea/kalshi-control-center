@@ -16,6 +16,7 @@ class LiveOrderFailClosedTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = str(Path(self.tmp.name) / "risk.sqlite3")
+        self.production_db_url = "postgresql://unit:test@localhost/kalshi_test"
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         pem = key.private_bytes(
             serialization.Encoding.PEM,
@@ -31,7 +32,7 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             "KALSHI_PRIVATE_KEY": pem,
             "LIVE_MAX_TRADE_CENTS": "50",
             "LIVE_DAILY_RISK_CAP_CENTS": "200",
-            "LIVE_RISK_DB": self.db,
+            "LIVE_RISK_DB": self.production_db_url,
         }
         self.requests = []
 
@@ -111,7 +112,13 @@ class LiveOrderFailClosedTests(unittest.TestCase):
         def opener(req, timeout=15):
             self.requests.append(req)
             return Response()
-        result = self.client(opener).place_yes_bid("KXBTC15M-TEST", 20, 2)
+        original_ledger = DailyRiskLedger
+        class TestLedger:
+            def __init__(self, _url): self.inner = original_ledger(self.db)
+            def reserve(self, *args): return self.inner.reserve(*args)
+            def committed_today(self): return self.inner.committed_today()
+        with patch("kalshi_live.DailyRiskLedger", TestLedger):
+            result = self.client(opener).place_yes_bid("KXBTC15M-TEST", 20, 2)
         self.assertEqual(result["order_id"], "kalshi-1")
         self.assertEqual(self.requests[0].method, "POST")
         self.assertEqual(self.requests[0].full_url, "https://external-api.kalshi.com/trade-api/v2/portfolio/events/orders")
@@ -122,8 +129,14 @@ class LiveOrderFailClosedTests(unittest.TestCase):
         def timeout(*args, **kwargs):
             calls.append(1)
             raise TimeoutError("simulated timeout")
-        with self.assertRaisesRegex(Exception, "outcome is unknown"):
-            self.client(timeout).place_yes_bid("KXBTC15M-TEST", 20)
+        original_ledger = DailyRiskLedger
+        class TestLedger:
+            def __init__(self, _url): self.inner = original_ledger(self.db)
+            def reserve(self, *args): return self.inner.reserve(*args)
+            def committed_today(self): return self.inner.committed_today()
+        with patch("kalshi_live.DailyRiskLedger", TestLedger):
+            with self.assertRaisesRegex(Exception, "outcome is unknown"):
+                self.client(timeout).place_yes_bid("KXBTC15M-TEST", 20)
         self.assertEqual(len(calls), 1)
         self.assertEqual(DailyRiskLedger(self.db).committed_today(), 20)
 

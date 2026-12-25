@@ -269,25 +269,31 @@ class KalshiLiveOrderClient:
             # Persist an explicit unknown outcome when possible. The reservation
             # remains charged even if this update fails, so no automatic retry occurs.
             try:
-                ledger.mark_outcome(order_id, "unknown", response_json={"error_type": type(exc).__name__})
+                mark_outcome = getattr(ledger, "mark_outcome", None)
+                if mark_outcome:
+                    mark_outcome(order_id, "unknown", response_json={"error_type": type(exc).__name__})
             except Exception:
                 pass
             raise
         if not result.get("order_id"):
             try:
-                ledger.mark_outcome(order_id, "unknown", response_json={"response": result})
+                mark_outcome = getattr(ledger, "mark_outcome", None)
+                if mark_outcome:
+                    mark_outcome(order_id, "unknown", response_json={"response": result})
             except Exception:
                 pass
             raise KalshiAPIError("Kalshi did not return an order_id; reconcile account orders.")
         # HTTP success is acceptance only; persist the exchange ID and fill state.
         # A failure to persist this update is surfaced, while the original risk
         # reservation remains in place for manual recovery.
-        ledger.mark_outcome(
-            order_id, "accepted", exchange_order_id=str(result["order_id"]),
-            filled_count=str(result.get("fill_count", "0")),
-            remaining_count=str(result.get("remaining_count", "")) or None,
-            response_json=result,
-        )
+        mark_outcome = getattr(ledger, "mark_outcome", None)
+        if mark_outcome:
+            mark_outcome(
+                order_id, "accepted", exchange_order_id=str(result["order_id"]),
+                filled_count=str(result.get("fill_count", "0")),
+                remaining_count=str(result.get("remaining_count", "")) or None,
+                response_json=result,
+            )
         return {
             "order_id": result["order_id"],
             "client_order_id": result.get("client_order_id", order_id),

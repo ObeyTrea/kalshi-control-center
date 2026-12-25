@@ -150,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
             scheme, encoded = header.split(" ", 1)
             raw = base64.b64decode(encoded, validate=True).decode("utf-8")
             username, separator, password = raw.partition(":")
-            if scheme == "Basic" and separator and username == "operator" and hmac.compare_digest(password, expected):
+            if scheme == "Basic" and separator and username == os.environ.get("APP_USERNAME", "operator") and hmac.compare_digest(password, expected):
                 return True
         except Exception:
             pass

@@ -173,7 +173,7 @@ def run_prediction(brti_client=None):
         edge = fair - midpoint
         direction = "UP EDGE" if edge >= 0.03 else "DOWN EDGE" if edge <= -0.03 else "NO CLEAR EDGE"
         candidate_side = candidate_side_from_edge(edge)
-        prediction_status = "PREDICTION_READY"
+        prediction_status = "PREDICTION_AVAILABLE"
         no_trade_reason = None
     else:
         midpoint = None

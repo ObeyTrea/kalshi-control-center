@@ -1,0 +1,98 @@
+"""Fail-closed hourly BTC 15m -> Kalshi DEMO order workflow.
+
+This module can never submit Production orders. It requires an explicit Demo
+enable flag, Demo-only credentials, and the durable PostgreSQL risk ledger.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from decimal import Decimal, ROUND_CEILING
+
+from btc_prediction import run_prediction
+from kalshi_demo import KalshiDemoClient
+from kalshi_live import DailyRiskLedger, RiskLimitError
+
+MAX_ORDER_CENTS = 50
+DAILY_CAP_CENTS = 200
+MIN_EDGE = Decimal("0.05")
+
+
+def _client_order_id(ticker: str, close_time: str) -> str:
+    digest = hashlib.sha256((ticker + "|" + close_time).encode()).hexdigest()[:48]
+    return "demo-btc-" + digest
+
+
+def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
+    env = environ if environ is not None else os.environ
+    if env.get("DEMO_AUTO_TRADING_ENABLED") != "1":
+        return {"status": "disabled", "environment": "demo", "real_orders_sent": False}
+    if env.get("LIVE_TRADING_ENABLED") == "1":
+        return {"status": "blocked", "reason": "Production live switch must remain disabled while Demo automation runs.", "real_orders_sent": False}
+    database_url = env.get("LIVE_RISK_DB", "").strip()
+    if not database_url.startswith(("postgres://", "postgresql://")):
+        return {"status": "blocked", "reason": "Durable PostgreSQL risk ledger is required; no order was sent.", "real_orders_sent": False}
+
+    predict = prediction_fn or run_prediction
+    result = predict()
+    if result.get("series_ticker") != "KXBTC15M":
+        return {"status": "skipped", "reason": "Prediction is not for KXBTC15M.", "prediction": result, "real_orders_sent": False}
+    if result.get("seconds_left", 0) <= 90:
+        return {"status": "skipped", "reason": "Too close to contract close; no order sent.", "prediction": result, "real_orders_sent": False}
+
+    fair_yes = Decimal(str(result["model_yes_probability"]))
+    yes_bid = Decimal(str(result["yes_bid"]))
+    yes_ask = Decimal(str(result["yes_ask"]))
+    no_ask = Decimal("1") - yes_bid
+    yes_edge = fair_yes - yes_ask
+    no_edge = (Decimal("1") - fair_yes) - no_ask
+    choices = []
+    if yes_edge >= MIN_EDGE:
+        choices.append(("yes", yes_ask, yes_edge))
+    if no_edge >= MIN_EDGE:
+        choices.append(("no", no_ask, no_edge))
+    if not choices:
+        return {"status": "no_trade", "reason": "No side has at least a 5-cent estimated edge over its executable ask.", "prediction": result, "real_orders_sent": False}
+
+    outcome, ask, edge = max(choices, key=lambda row: row[2])
+    price_cents = int((ask * 100).to_integral_value(rounding=ROUND_CEILING))
+    if not 1 <= price_cents <= MAX_ORDER_CENTS:
+        return {"status": "skipped", "reason": "Executable price exceeds the 50-cent per-order cap.", "prediction": result, "real_orders_sent": False}
+    ticker = str(result["market_ticker"])
+    client_order_id = _client_order_id(ticker, str(result["close_time_utc"]))
+    ledger = DailyRiskLedger(database_url)
+    try:
+        ledger.reserve(client_order_id, ticker, price_cents, DAILY_CAP_CENTS)
+    except RiskLimitError as exc:
+        return {"status": "risk_blocked", "reason": str(exc), "prediction": result, "real_orders_sent": False}
+    except Exception:
+        return {"status": "risk_blocked", "reason": "Risk reservation failed; no Demo order sent.", "prediction": result, "real_orders_sent": False}
+
+    api = client or KalshiDemoClient(env)
+    try:
+        response = api.create_order(ticker, outcome, price_cents, 1, client_order_id=client_order_id)
+        order = response.get("order", response)
+        order_id = order.get("order_id")
+        filled = str(order.get("fill_count_fp", order.get("fill_count", "0")))
+        remaining = str(order.get("remaining_count_fp", order.get("remaining_count", "0")))
+        ledger.mark_outcome(client_order_id, "accepted", order_id, filled, remaining, response)
+        return {
+            "status": "submitted_demo",
+            "environment": "demo",
+            "real_orders_sent": False,
+            "ticker": ticker,
+            "outcome": outcome,
+            "price_cents": price_cents,
+            "estimated_edge": str(edge),
+            "order_id": order_id,
+            "filled_count": filled,
+            "remaining_count": remaining,
+            "prediction": result,
+        }
+    except Exception as exc:
+        # Do not retry an ambiguous submit. Keep the risk reservation charged.
+        try:
+            ledger.mark_outcome(client_order_id, "unknown", None, "0", None, {"error_type": type(exc).__name__})
+        except Exception:
+            pass
+        return {"status": "unknown_outcome", "reason": "Demo order outcome is unknown. Reconcile before retrying.", "real_orders_sent": False, "ticker": ticker, "client_order_id": client_order_id}

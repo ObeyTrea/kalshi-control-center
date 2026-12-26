@@ -123,12 +123,17 @@ def reconcile_one(client, store, record):
     order = None
     if order_id:
         order = _order_payload(client.get_order(order_id))
+        if order.get("ticker") and order["ticker"] != ticker:
+            raise ValueError("Demo order ticker does not match the persisted intent.")
+        if order.get("client_order_id") and order["client_order_id"] != cid:
+            raise ValueError("Demo order client ID does not match the persisted intent.")
     else:
         # A process may have died after exchange acceptance but before persisting
         # its order ID. Search exchange history by the deterministic client ID.
         history = client.list_orders(limit=100)
         orders = history.get("orders", []) if isinstance(history, dict) else []
-        match = next((o for o in orders if o.get("client_order_id") == cid), None)
+        match = next((o for o in orders if o.get("client_order_id") == cid and
+                      (not o.get("ticker") or o.get("ticker") == ticker)), None)
         if match:
             order = match
             order_id = match.get("order_id")

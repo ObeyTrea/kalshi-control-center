@@ -26,8 +26,8 @@ class BRTIFeedTests(unittest.TestCase):
 
     def test_builds_features_from_timestamped_brtI_ticks(self):
         now = 1_800_000_000_000
-        ticks = [{"value": 100_000 + i * 0.2, "time_ms": now - (299-i)*1000}
-                 for i in range(300)]
+        ticks = [{"value": 100_000 + i * 0.2, "time_ms": now - (300-i)*1000}
+                 for i in range(301)]
         features = brti_features(ticks, 100_000)
         self.assertGreater(features["ret_1m"], 0)
         self.assertGreater(features["ret_3m"], 0)

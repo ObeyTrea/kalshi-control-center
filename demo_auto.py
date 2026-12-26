@@ -14,9 +14,17 @@ from kalshi_demo import KalshiDemoClient
 from kalshi_live import DailyRiskLedger, RiskLimitError
 from demo_lifecycle import DemoLifecycleStore, reconcile_one
 
-MAX_ORDER_CENTS = 50
+MAX_ORDER_CENTS = 100
 DAILY_CAP_CENTS = 200
-MIN_EDGE = Decimal("0.05")
+MIN_EDGE = Decimal("0.07")
+TAKER_FEE_RATE = Decimal("0.07")
+
+
+def estimate_taker_fee_cents(price_cents: int, contracts: int = 1) -> int:
+    """Conservative Kalshi general taker-fee estimate, rounded up to cents."""
+    price = Decimal(price_cents) / Decimal("100")
+    fee = TAKER_FEE_RATE * Decimal(contracts) * price * (Decimal("1") - price)
+    return int((fee * Decimal("100")).to_integral_value(rounding=ROUND_CEILING))
 
 
 def _client_order_id(ticker: str, close_time: str) -> str:
@@ -57,10 +65,10 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lif
 
     outcome, ask, edge = max(choices, key=lambda row: row[2])
     price_cents = int((ask * 100).to_integral_value(rounding=ROUND_CEILING))
-    fee_buffer_cents = 5
-    reserved_risk_cents = price_cents + fee_buffer_cents
-    if not 1 <= price_cents <= MAX_ORDER_CENTS - fee_buffer_cents:
-        return {"status": "skipped", "reason": "Executable price plus the conservative 5-cent fee reserve exceeds the 50-cent per-order cap.", "prediction": result, "real_orders_sent": False}
+    fee_cents = estimate_taker_fee_cents(price_cents, 1)
+    reserved_risk_cents = price_cents + fee_cents
+    if not 1 <= price_cents < 100 or reserved_risk_cents > MAX_ORDER_CENTS:
+        return {"status": "skipped", "reason": "Executable price plus estimated taker fee exceeds the $1.00 all-in per-position cap.", "prediction": result, "real_orders_sent": False}
     ticker = str(result["market_ticker"])
     client_order_id = _client_order_id(ticker, str(result["close_time_utc"]))
     api = client or KalshiDemoClient(env)
@@ -96,6 +104,7 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lif
             "outcome": outcome,
             "price_cents": price_cents,
             "reserved_risk_cents": reserved_risk_cents,
+            "estimated_fee_cents": fee_cents,
             "estimated_edge": str(edge),
             "order_id": order_id,
             "filled_count": filled,

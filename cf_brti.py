@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 
-BASE = "https://external-api-read.kalshi.com/trade-api/v2"
+BASE = "https://external-api-read.kalshi.com"
 PATH = "/trade-api/v2/cfbenchmarks/values"
 MAX_AGE_MS = 15_000
 

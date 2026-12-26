@@ -160,6 +160,9 @@ def run_prediction(brti_client=None):
         "model_yes_probability": round(fair, 4),
         "model_minus_market": round(edge, 4),
         "direction": direction,
+        # Preserve the side selected by the model as a research label.
+        # A neutral signal remains None and is not counted as a candidate trade.
+        "candidate_side": "yes" if edge >= 0.03 else "no" if edge <= -0.03 else None,
         "volatility_usd_per_sqrt_second": round(sigma, 6),
         "features": features,
         "settlement_data_source": "CF_BRTI",

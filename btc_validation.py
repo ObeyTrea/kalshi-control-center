@@ -1,13 +1,14 @@
-"""Persistent, fail-closed observation log for the independent BTC signal.
-
-This records point-in-time inputs for later research. It does not place orders,
-infer settlements, or treat Coinbase spot as the Kalshi settlement benchmark.
-"""
+"""Persistent CF-BRTI signal observations and fee-aware chronological validation."""
 from __future__ import annotations
 
 import json
+import math
 import os
-from datetime import datetime, timezone
+
+
+FEE_RATE = 0.07
+EDGE_THRESHOLD = 0.07
+DEFAULT_SLIPPAGE_CENTS = 1
 
 
 def _database_url(environ=None):
@@ -19,7 +20,7 @@ def _database_url(environ=None):
 
 
 def record_observation(prediction, database_url=None, connect=None):
-    """Persist a single signal snapshot to managed Postgres; return False if unavailable."""
+    """Persist one immutable point-in-time CF-BRTI signal snapshot."""
     url = database_url if database_url is not None else _database_url()
     if not url:
         return False
@@ -30,8 +31,6 @@ def record_observation(prediction, database_url=None, connect=None):
     generated = prediction.get("generated_at_utc")
     if not isinstance(ticker, str) or not ticker or not isinstance(generated, str):
         raise ValueError("Prediction is missing its market ticker or timestamp.")
-    # Store the complete immutable point-in-time snapshot. Outcome columns are
-    # intentionally not populated by the collector.
     payload = json.dumps(prediction, separators=(",", ":"), allow_nan=False)
     with connect(url) as db:
         with db.cursor() as cur:
@@ -69,8 +68,108 @@ def record_observation(prediction, database_url=None, connect=None):
     return True
 
 
+def _fee_cents(price):
+    """Kalshi taker fee, rounded up to a cent for one contract."""
+    return math.ceil(FEE_RATE * price * (1.0 - price) * 100.0 - 1e-12)
+
+
+def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIPPAGE_CENTS):
+    """Evaluate the last chronological 30% using actual asks and official labels."""
+    if not 0.50 <= train_fraction <= 0.85:
+        raise ValueError("train_fraction must be between 0.50 and 0.85.")
+    if isinstance(slippage_cents, bool) or not isinstance(slippage_cents, int) or not 0 <= slippage_cents <= 10:
+        raise ValueError("slippage_cents must be an integer from 0 through 10.")
+
+    valid = []
+    for row in rows:
+        if row.get("settlement_source") != "KALSHI_OFFICIAL":
+            continue
+        outcome = str(row.get("settlement_outcome") or "").lower()
+        if outcome not in ("yes", "no"):
+            continue
+        if row.get("data_source") != "CF_BRTI":
+            continue
+        try:
+            yes_ask = float(row["yes_ask"])
+            no_ask = float(row["no_ask"])
+            probability = float(row["model_yes_probability"])
+            midpoint = float(row.get("market_midpoint_probability",
+                                      (yes_ask + 1.0 - no_ask) / 2.0))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(math.isfinite(v) for v in (yes_ask, no_ask, probability, midpoint)):
+            continue
+        if not (0.01 <= yes_ask <= 0.99 and 0.01 <= no_ask <= 0.99
+                and 0.0 <= probability <= 1.0 and 0.0 <= midpoint <= 1.0):
+            continue
+        valid.append({
+            "ticker": row.get("market_ticker"),
+            "time": row.get("settlement_time_utc") or row.get("settled_at_utc"),
+            "outcome": 1 if outcome == "yes" else 0,
+            "yes_ask": yes_ask, "no_ask": no_ask,
+            "probability": probability, "midpoint": midpoint,
+        })
+
+    valid.sort(key=lambda item: (str(item["time"] or ""), str(item["ticker"] or "")))
+    split = int(len(valid) * train_fraction)
+    holdout = valid[split:]
+    pnls = []
+    wins = 0
+    brier_model = []
+    brier_market = []
+    for row in holdout:
+        label = row["outcome"]
+        brier_model.append((row["probability"] - label) ** 2)
+        brier_market.append((row["midpoint"] - label) ** 2)
+        yes_edge = (row["probability"] - row["yes_ask"]
+                    - _fee_cents(row["yes_ask"]) / 100.0
+                    - slippage_cents / 100.0)
+        no_edge = ((1.0 - row["probability"]) - row["no_ask"]
+                   - _fee_cents(row["no_ask"]) / 100.0
+                   - slippage_cents / 100.0)
+        choices = []
+        if yes_edge >= EDGE_THRESHOLD:
+            choices.append(("yes", row["yes_ask"], yes_edge))
+        if no_edge >= EDGE_THRESHOLD:
+            choices.append(("no", row["no_ask"], no_edge))
+        if not choices:
+            continue
+        side, ask, _edge = max(choices, key=lambda choice: choice[2])
+        won = (label == 1) if side == "yes" else (label == 0)
+        pnl = (100 if won else 0) - round(ask * 100) - _fee_cents(ask) - slippage_cents
+        pnls.append(pnl)
+        wins += int(won)
+
+    count = len(pnls)
+    pnl_total = sum(pnls)
+    model_score = sum(brier_model) / len(brier_model) if brier_model else None
+    market_score = sum(brier_market) / len(brier_market) if brier_market else None
+    gates = {
+        "at_least_500_out_of_sample_markets": len(holdout) >= 500,
+        "at_least_100_qualifying_holdout_trades": count >= 100,
+        "positive_fee_and_slippage_adjusted_pnl": pnl_total > 0,
+        "model_brier_beats_market_midpoint_baseline": (
+            model_score is not None and market_score is not None and model_score < market_score
+        ),
+    }
+    passed = all(gates.values())
+    return {
+        "status": "PASS" if passed else "NOT_VALIDATED",
+        "holdout_markets": len(holdout),
+        "qualifying_holdout_trades": count,
+        "trade_win_rate": wins / count if count else None,
+        "fee_and_slippage_adjusted_pnl_cents": pnl_total if count else None,
+        "average_net_pnl_cents_per_trade": pnl_total / count if count else None,
+        "model_brier_score": model_score,
+        "market_midpoint_baseline_brier_score": market_score,
+        "assumed_slippage_cents_per_contract": slippage_cents,
+        "validation_gates": gates,
+        "execution_allowed": False,
+    }
+
+
 def validation_status(database_url=None, connect=None):
-    """Report actual labeled sample counts; never promotes unvalidated data."""
+    """Report genuine sample counts and net holdout performance; never enables trading."""
     url = database_url if database_url is not None else _database_url()
     if not url:
         return {
@@ -84,70 +183,51 @@ def validation_status(database_url=None, connect=None):
     with connect(url) as db:
         with db.cursor() as cur:
             cur.execute("""
-                SELECT COUNT(*),
-                       COUNT(DISTINCT market_ticker) FILTER (
-                         WHERE settlement_outcome IN ('yes','no')
-                           AND settlement_source = 'KALSHI_OFFICIAL'
-                       )
+                SELECT DISTINCT ON (market_ticker)
+                    market_ticker, generated_at_utc, settlement_time_utc,
+                    settlement_outcome, settlement_source, settled_at_utc,
+                    yes_ask, no_ask, prediction_json
                 FROM btc_signal_observations
+                WHERE settlement_outcome IN ('yes','no')
+                  AND settlement_source = 'KALSHI_OFFICIAL'
+                  AND settlement_time_utc IS NOT NULL
+                  AND generated_at_utc < settlement_time_utc
+                ORDER BY market_ticker, generated_at_utc DESC
             """)
-            total, labeled = cur.fetchone()
+            rows = cur.fetchall()
+            cur.execute("SELECT COUNT(*) FROM btc_signal_observations")
+            observations = int(cur.fetchone()[0] or 0)
             cur.execute("""
                 SELECT COUNT(DISTINCT market_ticker)
-                FROM (
-                    SELECT market_ticker,
-                           ROW_NUMBER() OVER (ORDER BY MAX(generated_at_utc)) AS rn,
-                           COUNT(*) OVER () AS n
-                    FROM btc_signal_observations
-                    WHERE settlement_outcome IN ('yes','no')
-                      AND settlement_source = 'KALSHI_OFFICIAL'
-                    GROUP BY market_ticker
-                ) labeled
-                WHERE rn > n * 0.70
+                FROM btc_signal_observations
+                WHERE settlement_outcome IN ('yes','no')
+                  AND settlement_source = 'KALSHI_OFFICIAL'
             """)
-            holdout = cur.fetchone()[0]
-            # Count only markets in the chronological holdout that also have
-            # an explicit candidate side and a valid executable ask for that side.
-            # This is a sample-eligibility count, not a profitability claim.
-            cur.execute("""
-                WITH market_labels AS (
-                    SELECT market_ticker,
-                           MAX(generated_at_utc) AS last_observed_at,
-                           BOOL_OR(
-                               candidate_side = 'yes'
-                               AND yes_ask > 0 AND yes_ask < 1
-                               OR candidate_side = 'no'
-                               AND no_ask > 0 AND no_ask < 1
-                           ) AS has_qualifying_trade
-                    FROM btc_signal_observations
-                    WHERE settlement_outcome IN ('yes','no')
-                      AND settlement_source = 'KALSHI_OFFICIAL'
-                    GROUP BY market_ticker
-                ),
-                ranked AS (
-                    SELECT market_ticker, has_qualifying_trade,
-                           ROW_NUMBER() OVER (
-                               ORDER BY last_observed_at, market_ticker
-                           ) AS rn,
-                           COUNT(*) OVER () AS market_count
-                    FROM market_labels
-                )
-                SELECT COUNT(*) FILTER (
-                    WHERE rn > market_count * 0.70 AND has_qualifying_trade
-                )
-                FROM ranked
-            """)
-            trades = cur.fetchone()[0]
-    # This collector alone does not claim P&L validation. A separately reviewed
-    # backtest must account for executable fills, fees and slippage.
-    passed = False
-    return {
-        "status": "NOT_VALIDATED",
-        "observations": int(total or 0),
-        "labeled_markets": int(labeled or 0),
-        "holdout_markets": int(holdout or 0),
-        "qualifying_holdout_trades": int(trades or 0),
-        "fee_and_slippage_adjusted_pnl": None,
-        "execution_allowed": passed,
-        "reason": "Settlement labels and a fee/slippage-aware chronological backtest are required; observation collection alone cannot approve trading.",
-    }
+            labeled_markets = int(cur.fetchone()[0] or 0)
+
+    normalized = []
+    for row in rows:
+        (ticker, generated, settlement_time, outcome, source, settled_at,
+         yes_ask, no_ask, payload) = row
+        payload = payload if isinstance(payload, dict) else {}
+        normalized.append({
+            "market_ticker": ticker,
+            "generated_at_utc": generated,
+            "settlement_time_utc": settlement_time,
+            "settled_at_utc": settled_at,
+            "settlement_outcome": outcome,
+            "settlement_source": source,
+            "yes_ask": float(yes_ask) if yes_ask is not None else None,
+            "no_ask": float(no_ask) if no_ask is not None else None,
+            "data_source": payload.get("settlement_data_source"),
+            "model_yes_probability": payload.get("model_yes_probability"),
+            "market_midpoint_probability": payload.get("market_midpoint_probability"),
+        })
+    result = evaluate_observations(normalized)
+    result.update({
+        "observations": observations,
+        "labeled_markets": labeled_markets,
+        "execution_allowed": False,
+        "reason": "Official settlement labels are joined to recorded CF-BRTI observations; passing research gates still does not authorize live orders.",
+    })
+    return result

@@ -112,7 +112,24 @@ class KalshiDemoClient:
                     raise RuntimeError("Unexpected response from Kalshi Demo.")
                 return data
         except urllib.error.HTTPError as exc:
-            raise RuntimeError("Kalshi Demo returned HTTP " + str(exc.code) + ". Verify Demo credentials, permissions, and order parameters.") from None
+            raw_detail = exc.read().decode("utf-8", errors="replace")[:500]
+            try:
+                error_payload = json.loads(raw_detail) if raw_detail else {}
+            except (TypeError, ValueError):
+                error_payload = {}
+            if isinstance(error_payload, dict):
+                detail = error_payload.get("message") or error_payload.get("error") or error_payload.get("error_message") or ""
+                if isinstance(detail, dict):
+                    detail = detail.get("message") or detail.get("code") or ""
+            else:
+                detail = ""
+            detail = str(detail)[:180]
+            for secret_name in ("KALSHI_DEMO_API_KEY_ID", "KALSHI_DEMO_PRIVATE_KEY"):
+                secret_value = self.env.get(secret_name, "")
+                if secret_value:
+                    detail = detail.replace(secret_value, "[REDACTED]")
+            suffix = (": " + detail) if detail else ""
+            raise RuntimeError("Kalshi Demo returned HTTP " + str(exc.code) + suffix + ".") from None
 
     def list_orders(self, limit=50):
         query = urllib.parse.urlencode({"limit": min(max(int(limit), 1), 100)})

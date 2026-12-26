@@ -164,7 +164,7 @@ def _max_drawdown(pnls):
 def validate(rows, train_fraction=0.70):
     if not 0.5 <= train_fraction <= 0.85:
         raise ValueError("train_fraction must be between 0.50 and 0.85.")
-    split = int(len(rows) * train_fraction)
+    split = int(len(rows) * train_fraction + 1e-9)
     train, test = rows[:split], rows[split:]
     if len(train) < 50 or len(test) < 30:
         raise DatasetError("Need at least 50 training and 30 chronological test markets.")

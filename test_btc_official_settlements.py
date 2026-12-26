@@ -23,6 +23,9 @@ class FakeCursor:
         self.fetchone_count += 1
         return (0, 0) if self.fetchone_count == 1 else (0,)
 
+    def fetchall(self):
+        return []
+
 
 class FakeConnection:
     def __init__(self):

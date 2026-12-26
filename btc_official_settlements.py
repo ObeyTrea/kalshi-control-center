@@ -172,15 +172,14 @@ def _backfill_observations(database_url, connect):
 
 
 def import_official_settlements(database_url=None, connect=None):
-    """Fetch all available settled KXBTC15M markets from both official tiers."""
+    """Import recent settlements and backfill labels; historical archive runs until 500 rows exist."""
     url = database_url or _db_url()
     if not url:
         return {"status": "DATABASE_UNAVAILABLE", "execution_allowed": False}
     if connect is None:
         import psycopg
         connect = psycopg.connect
-    # Hold a session-level advisory lock across all pages to prevent duplicate
-    # imports if the service is later scaled to multiple instances.
+
     lock_db = connect(url)
     try:
         with lock_db.cursor() as cur:
@@ -188,9 +187,43 @@ def import_official_settlements(database_url=None, connect=None):
             locked = cur.fetchone()[0]
         if not locked:
             return {"status": "ALREADY_RUNNING", "execution_allowed": False}
-        live = _collect_endpoint("/markets", url, connect)
-        historical = _collect_endpoint("/historical/markets", url, connect)
-        observation_backfill = _backfill_observations(url, connect)
+
+        with connect(url) as db:
+            with db.cursor() as cur:
+                _ensure_table(cur)
+                cur.execute("""
+                    SELECT COUNT(*) FROM btc_official_market_settlements
+                    WHERE series_ticker=%s
+                """, (SERIES,))
+                existing_count = int(cur.fetchone()[0] or 0)
+
+        live = None
+        historical = None
+        errors = {}
+        try:
+            live = _collect_endpoint("/markets", url, connect)
+        except Exception as exc:
+            errors["live_endpoint"] = {"error": type(exc).__name__,
+                                       "http_status": getattr(exc, "code", None)}
+
+        # The archive is a one-time backfill. Once 500 official outcomes are
+        # present, do not hammer the historical endpoint on every restart.
+        if existing_count < 500:
+            try:
+                historical = _collect_endpoint("/historical/markets", url, connect)
+            except Exception as exc:
+                errors["historical_endpoint"] = {"error": type(exc).__name__,
+                                                  "http_status": getattr(exc, "code", None)}
+        else:
+            historical = {"status": "SKIPPED_ARCHIVE_ALREADY_POPULATED",
+                          "existing_official_outcomes": existing_count}
+
+        observation_backfill = None
+        try:
+            observation_backfill = _backfill_observations(url, connect)
+        except Exception as exc:
+            errors["observation_backfill"] = {"error": type(exc).__name__}
+
         with connect(url) as db:
             with db.cursor() as cur:
                 _ensure_table(cur)
@@ -202,8 +235,9 @@ def import_official_settlements(database_url=None, connect=None):
                     WHERE series_ticker=%s
                 """, (SERIES,))
                 total, first_ts, last_ts, yes_count, no_count = cur.fetchone()
+
         return {
-            "status": "IMPORTED",
+            "status": "PARTIAL" if errors else "IMPORTED",
             "series_ticker": SERIES,
             "official_settlements": int(total or 0),
             "yes_outcomes": int(yes_count or 0),
@@ -213,6 +247,7 @@ def import_official_settlements(database_url=None, connect=None):
             "live_endpoint": live,
             "historical_endpoint": historical,
             "observation_backfill": observation_backfill,
+            "errors": errors,
             "execution_allowed": False,
         }
     finally:
@@ -273,10 +308,12 @@ def start_official_settlement_collector():
                 print("btc_official_settlement_storage_ready", "database", database_name, flush=True)
                 result = import_official_settlements(database_url=database_url, connect=lambda url: psycopg.connect(url, connect_timeout=10))
                 print("btc_official_settlement_import", json.dumps(result, default=str), flush=True)
+                delay = 60 if result.get("status") == "ALREADY_RUNNING" else (300 if result.get("status") == "PARTIAL" else 6 * 60 * 60)
             except Exception as exc:
                 # Never log connection strings, request URLs, or market payloads.
                 print("btc_official_settlement_import_error", type(exc).__name__, getattr(exc, "code", ""), flush=True)
-            time.sleep(6 * 60 * 60)
+                delay = 300
+            time.sleep(delay)
 
     import threading
     print("btc_official_settlement_collector_starting DATABASE_URL_CONFIGURED", flush=True)

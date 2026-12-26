@@ -1,0 +1,49 @@
+import unittest
+
+from btc_validation import evaluate_observations, _fee_cents
+
+
+def sample_row(index, *, outcome="yes", probability=0.90,
+               yes_ask=0.50, no_ask=0.50, source="KALSHI_OFFICIAL",
+               data_source="CF_BRTI"):
+    return {
+        "market_ticker": f"KXBTC15M-TEST-{index:04d}",
+        "settlement_time_utc": f"2026-01-{(index % 28) + 1:02d}T00:15:00+00:00",
+        "settlement_outcome": outcome,
+        "settlement_source": source,
+        "data_source": data_source,
+        "yes_ask": yes_ask,
+        "no_ask": no_ask,
+        "model_yes_probability": probability,
+        "market_midpoint_probability": 0.50,
+    }
+
+
+class BTCObservationValidationTests(unittest.TestCase):
+    def test_fee_and_slippage_are_deducted_from_holdout_pnl(self):
+        rows = [sample_row(i) for i in range(10)]
+        result = evaluate_observations(rows)
+        self.assertEqual(result["holdout_markets"], 3)
+        self.assertEqual(result["qualifying_holdout_trades"], 3)
+        self.assertEqual(result["fee_and_slippage_adjusted_pnl_cents"], 141)
+        self.assertEqual(_fee_cents(0.50), 2)
+        self.assertEqual(result["status"], "NOT_VALIDATED")
+        self.assertFalse(result["execution_allowed"])
+
+    def test_no_trade_when_net_edge_does_not_clear_threshold(self):
+        rows = [sample_row(i, probability=0.51) for i in range(10)]
+        result = evaluate_observations(rows)
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+        self.assertIsNone(result["fee_and_slippage_adjusted_pnl_cents"])
+
+    def test_excludes_nonofficial_or_non_brti_rows(self):
+        rows = [sample_row(0, source="MODEL_GUESS"),
+                sample_row(1, data_source="COINBASE"),
+                sample_row(2, probability=0.51)]
+        result = evaluate_observations(rows)
+        self.assertEqual(result["holdout_markets"], 1)
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

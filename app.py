@@ -208,8 +208,8 @@ def production_readiness_snapshot():
     ready = all(checks[key] for key in (
         "production_environment", "production_key_format_valid",
         "production_read_only_authentication", "durable_postgres_ledger",
-        "risk_caps_configured", "complete_yes_no_order_lifecycle",
-        "strategy_validated_out_of_sample",
+        "risk_caps_configured", "emergency_stop_active", "live_switch_disabled",
+        "complete_yes_no_order_lifecycle", "strategy_validated_out_of_sample",
     ))
     return {
         "ready_for_live_trading": ready,

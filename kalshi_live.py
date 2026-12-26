@@ -1,8 +1,9 @@
-"""Fail-closed Kalshi production order client.
+"""Fail-closed Kalshi Production order client.
 
-This module is deliberately NOT wired into app.py. It can submit real orders only
-when LIVE_TRADING_ENABLED=1, KALSHI_ENV=production, and explicit risk settings
-are present. It supports bounded YES bids only; no market orders or shorts.
+The authenticated app exposes manual production order-create, read, and cancel
+routes through this client. There is no automatic BTC signal-to-live-order
+scheduler: the independent Coinbase signal remains research-only and cannot
+authorize execution. Real orders require all explicit production risk gates.
 """
 from __future__ import annotations
 

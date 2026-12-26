@@ -173,7 +173,7 @@ def run_independent_prediction():
         "directional_bias": bias,
         "candidate_side": candidate_side(bias),
         "directional_score": round(features["directional_score"], 4),
-        "max_position_cost_cents": 100,
+        "max_position_cost_cents": 50,
         "daily_risk_cap_cents": 200,
         "schedule": "hourly",
         "features": features,

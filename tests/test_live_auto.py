@@ -41,6 +41,13 @@ class LiveAutoTests(unittest.TestCase):
             "no_ask": 0.95,
         }))
 
+    def test_rejects_edge_that_disappears_after_executable_cent_rounding(self):
+        self.assertIsNone(choose_live_candidate({
+            "model_yes_probability": 0.4995,
+            "yes_ask": 0.399,
+            "no_ask": 0.99,
+        }))
+
     def test_rejects_edge_below_seven_cents_net(self):
         self.assertIsNone(choose_live_candidate({
             "model_yes_probability": 0.50,

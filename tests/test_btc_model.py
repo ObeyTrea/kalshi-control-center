@@ -40,6 +40,25 @@ class BTCModelTests(unittest.TestCase):
         self.assertFalse(result["live_trading_eligible"])
         self.assertEqual(result["status"], "NOT_VALIDATED")
 
+
+    def test_holdout_pnl_includes_configured_slippage(self):
+        rows = synthetic_rows(700)
+        no_slippage = validate(rows, slippage_cents=0)
+        with_slippage = validate(rows, slippage_cents=2)
+        self.assertEqual(with_slippage["assumed_slippage_cents_per_contract"], 2)
+        self.assertLessEqual(
+            with_slippage["net_pnl_cents_one_contract_each"],
+            no_slippage["net_pnl_cents_one_contract_each"]
+        )
+        self.assertFalse(with_slippage["live_trading_eligible"])
+
+    def test_invalid_slippage_is_rejected(self):
+        for value in (-1, 1.5, True, 11):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    validate(synthetic_rows(120), slippage_cents=value)
+
+
     def test_csv_rejects_non_brtI_source_and_lookahead(self):
         base = datetime(2026, 1, 1, tzinfo=timezone.utc)
         row = {

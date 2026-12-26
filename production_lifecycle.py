@@ -1,0 +1,225 @@
+"""Read-only Production order/fill/settlement reconciliation and restart recovery.
+
+This module never submits or cancels orders. It only reads Kalshi state and
+updates the local durable reservation ledger.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from urllib.parse import quote, urlencode
+
+
+TERMINAL_ORDER_STATES = {"executed", "canceled", "cancelled", "expired", "rejected"}
+OPEN_ORDER_STATES = {"resting", "pending", "accepted", "partially_filled", "partially_filled_resting"}
+
+
+def _decimal(value, default="0"):
+    try:
+        return Decimal(str(default if value is None else value))
+    except (InvalidOperation, ValueError, TypeError):
+        return Decimal(default)
+
+
+def _collection(payload, key):
+    if not isinstance(payload, dict):
+        return []
+    rows = payload.get(key)
+    if rows is None and isinstance(payload.get("data"), dict):
+        rows = payload["data"].get(key)
+    return rows if isinstance(rows, list) else []
+
+
+def _cursor(payload):
+    if not isinstance(payload, dict):
+        return None
+    value = payload.get("cursor")
+    if value is None and isinstance(payload.get("data"), dict):
+        value = payload["data"].get("cursor")
+    return value
+
+
+def _fetch_ticker_pages(private_get, endpoint, collection_key, ticker, max_pages=50):
+    cursor = None
+    seen = set()
+    rows = []
+    for _ in range(max_pages):
+        params = {"ticker": ticker, "limit": 100}
+        if cursor:
+            if cursor in seen:
+                raise RuntimeError("Kalshi repeated a pagination cursor during reconciliation")
+            seen.add(cursor)
+            params["cursor"] = cursor
+        payload = private_get(endpoint + "?" + urlencode(params))
+        rows.extend(_collection(payload, collection_key))
+        cursor = _cursor(payload)
+        if not cursor:
+            return rows
+    if cursor:
+        raise RuntimeError("Kalshi reconciliation pagination safety limit exceeded")
+    return rows
+
+
+def _market_payload(payload):
+    if isinstance(payload, dict) and isinstance(payload.get("market"), dict):
+        return payload["market"]
+    if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+        market = payload["data"].get("market")
+        if isinstance(market, dict):
+            return market
+    return payload if isinstance(payload, dict) else {}
+
+
+def reconcile_reservation(reservation, order, fills, market):
+    """Pure lifecycle transition for one durable client_order_id reservation."""
+    client_id = str(reservation.get("client_order_id") or "")
+    ticker = str(reservation.get("ticker") or "")
+    order_id = str(order.get("order_id") or "")
+    order_client_id = str(order.get("client_order_id") or "")
+    order_ticker = str(order.get("ticker") or order.get("market_ticker") or "")
+    if not client_id or not order_id or order_ticker != ticker:
+        return {
+            "state": "unknown",
+            "exchange_order_id": order_id or None,
+            "filled_count": str(reservation.get("filled_count") or "0"),
+            "remaining_count": reservation.get("remaining_count"),
+            "response_json": {
+                "reconciliation": {"status": "identity_mismatch",
+                                   "checked_at_utc": datetime.now(timezone.utc).isoformat()}
+            },
+        }
+    if order_client_id and order_client_id != client_id:
+        return {
+            "state": "unknown", "exchange_order_id": order_id,
+            "filled_count": str(reservation.get("filled_count") or "0"),
+            "remaining_count": reservation.get("remaining_count"),
+            "response_json": {
+                "reconciliation": {"status": "client_order_id_mismatch",
+                                   "checked_at_utc": datetime.now(timezone.utc).isoformat()}
+            },
+        }
+
+    matched_fills = [
+        fill for fill in fills
+        if str(fill.get("order_id") or "") == order_id
+        and str(fill.get("ticker") or fill.get("market_ticker") or ticker) == ticker
+    ]
+    fill_count = sum((_decimal(fill.get("count_fp", fill.get("count"))) for fill in matched_fills),
+                     Decimal("0"))
+    reported_fill_count = _decimal(order.get("fill_count_fp", order.get("fill_count")), str(fill_count))
+    remaining = order.get("remaining_count_fp", order.get("remaining_count"))
+    market_data = _market_payload(market)
+    result = str(market_data.get("result") or "").lower()
+    settlement_ts = market_data.get("settlement_ts")
+    market_final = result in ("yes", "no") and bool(settlement_ts)
+    if abs(fill_count - reported_fill_count) > Decimal("0.01"):
+        state = "unknown"
+        reason = "fill_count_mismatch"
+    else:
+        status = str(order.get("status") or "").lower()
+        no_fills = fill_count <= 0
+        if status in TERMINAL_ORDER_STATES and (no_fills or market_final):
+            state = "reconciled"
+            reason = "terminal_order_and_settlement_confirmed" if market_final else "terminal_unfilled_order_confirmed"
+        elif status in OPEN_ORDER_STATES or status in TERMINAL_ORDER_STATES:
+            state = "accepted"
+            reason = "awaiting_terminal_state_or_official_settlement"
+        else:
+            state = "unknown"
+            reason = "unrecognized_exchange_order_status"
+
+    return {
+        "state": state,
+        "exchange_order_id": order_id,
+        "filled_count": str(fill_count),
+        "remaining_count": None if remaining is None else str(remaining),
+        "response_json": {
+            "reconciliation": {
+                "status": reason,
+                "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+                "exchange_order_status": str(order.get("status") or ""),
+                "official_market_result": result,
+                "official_settlement_ts": settlement_ts,
+                "matched_fill_count": len(matched_fills),
+                "reported_fill_count": str(reported_fill_count),
+            },
+            "order": order,
+            "fills": matched_fills,
+            "market": market_data,
+        },
+    }
+
+
+def _find_order(private_get, reservation):
+    client_id = str(reservation.get("client_order_id") or "")
+    ticker = str(reservation.get("ticker") or "")
+    exchange_order_id = reservation.get("exchange_order_id")
+    if exchange_order_id:
+        try:
+            payload = private_get("/portfolio/orders/" + quote(str(exchange_order_id), safe=""))
+            order = payload.get("order", payload) if isinstance(payload, dict) else {}
+            if (str(order.get("order_id") or "") == str(exchange_order_id)
+                    and (not order.get("client_order_id") or order.get("client_order_id") == client_id)
+                    and str(order.get("ticker") or order.get("market_ticker") or "") == ticker):
+                return order
+        except Exception:
+            # Fall back to ticker-scoped history to recover a lost/invalid exchange ID.
+            pass
+    orders = _fetch_ticker_pages(private_get, "/portfolio/orders", "orders", ticker)
+    matches = [order for order in orders
+               if str(order.get("client_order_id") or "") == client_id
+               and str(order.get("ticker") or order.get("market_ticker") or "") == ticker]
+    return matches[0] if len(matches) == 1 else None
+
+
+def run_production_reconciliation(private_get, ledger, market_get=None):
+    """Read account orders/fills/settlements and recover every pending reservation."""
+    candidates = ledger.reconciliation_candidates()
+    if not candidates:
+        return {
+            "status": "NO_PENDING_RESERVATIONS", "reservations_checked": 0,
+            "orders_submitted": False, "orders_cancelled": False,
+            "execution_allowed": False,
+        }
+    get_market = market_get or private_get
+    counts = {"accepted": 0, "reconciled": 0, "unknown": 0}
+    errors = {}
+    for reservation in candidates:
+        client_id = reservation.get("client_order_id")
+        try:
+            order = _find_order(private_get, reservation)
+            if order is None:
+                update = {
+                    "state": "unknown",
+                    "exchange_order_id": reservation.get("exchange_order_id"),
+                    "filled_count": str(reservation.get("filled_count") or "0"),
+                    "remaining_count": reservation.get("remaining_count"),
+                    "response_json": {
+                        "reconciliation": {
+                            "status": "order_not_found_by_client_order_id",
+                            "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+                        }
+                    },
+                }
+            else:
+                ticker = str(reservation.get("ticker") or "")
+                fills = _fetch_ticker_pages(private_get, "/portfolio/fills", "fills", ticker)
+                market = get_market("/markets/" + quote(ticker, safe=""))
+                update = reconcile_reservation(reservation, order, fills, market)
+            ledger.mark_outcome(
+                client_id, update["state"], update.get("exchange_order_id"),
+                update["filled_count"], update.get("remaining_count"),
+                update["response_json"],
+            )
+            counts[update["state"]] = counts.get(update["state"], 0) + 1
+        except Exception as exc:
+            errors[type(exc).__name__] = errors.get(type(exc).__name__, 0) + 1
+    return {
+        "status": "PARTIAL" if errors else "RECONCILED",
+        "reservations_checked": len(candidates),
+        "states": counts,
+        "errors": errors,
+        "orders_submitted": False,
+        "orders_cancelled": False,
+        "execution_allowed": False,
+    }

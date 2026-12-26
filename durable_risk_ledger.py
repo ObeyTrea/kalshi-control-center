@@ -163,6 +163,31 @@ class PostgresDailyRiskLedger:
                 VALUES (%s, %s, %s, (now() AT TIME ZONE 'UTC')::date, 'reserved')
             """, (client_order_id, ticker, cents))
 
+    def reconciliation_candidates(self, limit: int = 100) -> list[dict]:
+        """Return durable, nonterminal reservations for read-only restart recovery."""
+        bounded = min(max(int(limit), 1), 500)
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT client_order_id, ticker, reserved_cents, state,
+                       exchange_order_id, filled_count, remaining_count,
+                       response_json
+                FROM kalshi_live_risk_reservations
+                WHERE state <> 'reconciled'
+                ORDER BY created_at ASC
+                LIMIT %s
+            """, (bounded,)).fetchall()
+        return [
+            {
+                "client_order_id": row[0], "ticker": row[1],
+                "reserved_cents": int(row[2]), "state": row[3],
+                "exchange_order_id": row[4],
+                "filled_count": str(row[5]),
+                "remaining_count": None if row[6] is None else str(row[6]),
+                "response_json": row[7],
+            }
+            for row in rows
+        ]
+
     def mark_outcome(self, client_order_id: str, state: str, exchange_order_id: str | None = None,
                      filled_count: str = "0", remaining_count: str | None = None,
                      response_json: dict | None = None) -> None:

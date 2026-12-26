@@ -7,6 +7,8 @@ import btc_official_settlements as importer
 class FakeCursor:
     def __init__(self):
         self.statements = []
+        self.rowcount = 0
+        self.fetchone_count = 0
 
     def __enter__(self):
         return self
@@ -16,6 +18,10 @@ class FakeCursor:
 
     def execute(self, sql, params=None):
         self.statements.append((sql, params))
+
+    def fetchone(self):
+        self.fetchone_count += 1
+        return (0, 0) if self.fetchone_count == 1 else (0,)
 
 
 class FakeConnection:
@@ -92,6 +98,26 @@ class OfficialSettlementImporterTests(unittest.TestCase):
         ]
         self.assertEqual(len(inserts), 2)
         self.assertIn("ON CONFLICT (market_ticker) DO UPDATE", inserts[0])
+
+    def test_backfills_only_matching_observations_with_official_labels(self):
+        connections = []
+
+        def connect(_url):
+            connection = FakeConnection()
+            connections.append(connection)
+            return connection
+
+        result = importer._backfill_observations("postgres://test", connect)
+        self.assertEqual(result["updated_observations"], 0)
+        self.assertEqual(result["validation"]["status"], "NOT_VALIDATED")
+        statements = [
+            sql
+            for connection in connections
+            for sql, _params in connection.cur.statements
+        ]
+        update = next(sql for sql in statements if "UPDATE btc_signal_observations" in sql)
+        self.assertIn("observation.market_ticker = settlement.market_ticker", update)
+        self.assertIn("KALSHI_OFFICIAL", update)
 
     def test_repeated_pagination_cursor_fails_closed(self):
         def connect(_url):

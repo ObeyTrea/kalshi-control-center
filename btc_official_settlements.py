@@ -131,6 +131,46 @@ def _collect_endpoint(path, database_url, connect):
     return {"pages": page_count, "upserted": stored, "skipped": skipped}
 
 
+def _backfill_observations(database_url, connect):
+    """Attach official outcomes only to matching recorded prediction observations."""
+    with connect(database_url) as db:
+        with db.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS btc_signal_observations (
+                    observation_id BIGSERIAL PRIMARY KEY,
+                    market_ticker TEXT NOT NULL,
+                    generated_at_utc TIMESTAMPTZ NOT NULL,
+                    feature_asof_utc TIMESTAMPTZ,
+                    settlement_time_utc TIMESTAMPTZ,
+                    candidate_side TEXT,
+                    yes_ask NUMERIC,
+                    no_ask NUMERIC,
+                    prediction_json JSONB NOT NULL,
+                    settlement_outcome TEXT,
+                    settlement_source TEXT,
+                    settled_at_utc TIMESTAMPTZ,
+                    UNIQUE (market_ticker, generated_at_utc)
+                )
+            """)
+            cur.execute("""
+                UPDATE btc_signal_observations AS observation
+                SET settlement_outcome = settlement.official_result,
+                    settlement_source = 'KALSHI_OFFICIAL',
+                    settled_at_utc = settlement.settlement_ts
+                FROM btc_official_market_settlements AS settlement
+                WHERE observation.market_ticker = settlement.market_ticker
+                  AND (
+                    observation.settlement_outcome IS DISTINCT FROM settlement.official_result
+                    OR observation.settlement_source IS DISTINCT FROM 'KALSHI_OFFICIAL'
+                    OR observation.settled_at_utc IS DISTINCT FROM settlement.settlement_ts
+                  )
+            """)
+            updated = max(int(getattr(cur, "rowcount", 0) or 0), 0)
+    from btc_validation import validation_status
+    validation = validation_status(database_url=database_url, connect=connect)
+    return {"updated_observations": updated, "validation": validation}
+
+
 def import_official_settlements(database_url=None, connect=None):
     """Fetch all available settled KXBTC15M markets from both official tiers."""
     url = database_url or _db_url()
@@ -150,6 +190,7 @@ def import_official_settlements(database_url=None, connect=None):
             return {"status": "ALREADY_RUNNING", "execution_allowed": False}
         live = _collect_endpoint("/markets", url, connect)
         historical = _collect_endpoint("/historical/markets", url, connect)
+        observation_backfill = _backfill_observations(url, connect)
         with connect(url) as db:
             with db.cursor() as cur:
                 _ensure_table(cur)
@@ -171,6 +212,7 @@ def import_official_settlements(database_url=None, connect=None):
             "last_settlement_utc": last_ts.isoformat() if last_ts else None,
             "live_endpoint": live,
             "historical_endpoint": historical,
+            "observation_backfill": observation_backfill,
             "execution_allowed": False,
         }
     finally:

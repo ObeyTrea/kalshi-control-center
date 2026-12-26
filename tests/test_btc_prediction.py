@@ -20,6 +20,14 @@ class PredictionMathTests(unittest.TestCase):
         self.assertIsNone(_best([]))
         self.assertIsNone(_best(None))
 
+
+    def test_candidate_side_requires_minimum_edge(self):
+        from btc_prediction import candidate_side_from_edge
+        self.assertEqual(candidate_side_from_edge(0.03), "yes")
+        self.assertEqual(candidate_side_from_edge(-0.03), "no")
+        self.assertIsNone(candidate_side_from_edge(0.0299))
+        self.assertIsNone(candidate_side_from_edge(-0.0299))
+
     def test_market_time_requires_value_and_parses_utc(self):
         with self.assertRaises(PredictionDataError):
             _parse_time(None)

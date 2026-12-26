@@ -2,7 +2,6 @@ import unittest
 
 from datetime import datetime, timezone
 
-from btc_storage import validation_database_url
 from hourly_observation import (
     collect_hourly_observation,
     collect_reference_benchmark,

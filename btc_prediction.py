@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-from cf_brti import BRTIDataError, KalshiBRTIClient
+from cf_brti import BRTIDataError, CFBenchmarksBRTIClient
 
 KALSHI_READ = "https://external-api-read.kalshi.com/trade-api/v2"
 USER_AGENT = "Kalshi-Control-Center/1.0"
@@ -121,7 +121,7 @@ def run_prediction(brti_client=None):
     if seconds_left <= 60:
         raise PredictionDataError("Current 15-minute window is in its final minute; prediction skipped.")
     try:
-        ticks = (brti_client or KalshiBRTIClient()).latest_values()
+        ticks = (brti_client or CFBenchmarksBRTIClient()).latest_values()
     except BRTIDataError as exc:
         raise PredictionDataError(str(exc)) from None
     features = brti_features(ticks, target)
@@ -163,7 +163,7 @@ def run_prediction(brti_client=None):
         "volatility_usd_per_sqrt_second": round(sigma, 6),
         "features": features,
         "settlement_data_source": "CF_BRTI",
-        "data_sources": ["Kalshi public market/orderbook API", "Kalshi-authenticated CF Benchmarks BRTI values"],
+        "data_sources": ["Kalshi public market/orderbook API", "CF Benchmarks official BRTI REST API"],
         "strategy_validation_status": "NOT_VALIDATED",
         "strategy_validation_holdout_markets": 0,
         "settlement_basis_warning": "BRTI is the official index feed; this snapshot's target approximation and normal model still require contract-level historical validation.",

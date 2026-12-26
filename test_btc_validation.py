@@ -39,7 +39,7 @@ class BTCObservationValidationTests(unittest.TestCase):
     def test_excludes_nonofficial_or_non_brti_rows(self):
         rows = [sample_row(0, source="MODEL_GUESS"),
                 sample_row(1, data_source="COINBASE"),
-                sample_row(2)]
+                sample_row(2, probability=0.51)]
         result = evaluate_observations(rows)
         self.assertEqual(result["holdout_markets"], 1)
         self.assertEqual(result["qualifying_holdout_trades"], 0)

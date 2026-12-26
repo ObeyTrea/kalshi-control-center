@@ -64,6 +64,63 @@ class PostgresDailyRiskLedger:
                 ON kalshi_live_risk_reservations (risk_day)
             """)
 
+            # Initialize every application-owned Postgres table in one idempotent
+            # migration path. This runs when /api/live-ledger/status is checked,
+            # so an operator does not need to wait for a prediction to create tables.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS btc_signal_observations (
+                    observation_id BIGSERIAL PRIMARY KEY,
+                    market_ticker TEXT NOT NULL,
+                    generated_at_utc TIMESTAMPTZ NOT NULL,
+                    feature_asof_utc TIMESTAMPTZ,
+                    settlement_time_utc TIMESTAMPTZ,
+                    candidate_side TEXT,
+                    yes_ask NUMERIC,
+                    no_ask NUMERIC,
+                    prediction_json JSONB NOT NULL,
+                    settlement_outcome TEXT,
+                    settlement_source TEXT,
+                    settled_at_utc TIMESTAMPTZ,
+                    UNIQUE (market_ticker, generated_at_utc)
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS btc_signal_observations_settlement_idx
+                ON btc_signal_observations (settlement_source, settlement_outcome)
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS btc_signal_observations_time_idx
+                ON btc_signal_observations (generated_at_utc)
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS btc_reference_benchmark_observations (
+                    observation_id BIGSERIAL PRIMARY KEY,
+                    benchmark_id TEXT NOT NULL,
+                    benchmark_version TEXT NOT NULL,
+                    generated_at_utc TIMESTAMPTZ NOT NULL,
+                    benchmark_price_usd NUMERIC NOT NULL,
+                    quality_status TEXT NOT NULL,
+                    snapshot_json JSONB NOT NULL,
+                    UNIQUE (benchmark_id, benchmark_version, generated_at_utc)
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS btc_reference_benchmark_time_idx
+                ON btc_reference_benchmark_observations (generated_at_utc)
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS kalshi_application_schema (
+                    version INTEGER PRIMARY KEY,
+                    description TEXT NOT NULL,
+                    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+            """)
+            conn.execute("""
+                INSERT INTO kalshi_application_schema (version, description)
+                VALUES (1, 'Initialize BTC observations, independent benchmark, and durable risk ledger')
+                ON CONFLICT (version) DO NOTHING
+            """)
+
     def committed_today(self) -> int:
         with self._connect() as conn:
             row = conn.execute("""

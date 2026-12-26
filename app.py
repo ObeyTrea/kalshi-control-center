@@ -389,7 +389,8 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 </div>
 <p id="btcSelection" class="status muted">Choose YES or NO to inspect the side. No order will be sent.</p>
 <div class="tradeMode"><div><b>Real-money trading</b><p class="muted">Live order switch · currently locked</p></div><label class="switchWrap"><input id="liveMode" type="checkbox" disabled><span class="switch"></span></label></div>
-<p id="liveLock" class="status bad">LOCKED · Production account verification, durable risk ledger, and live order reconciliation are not complete.</p>
+<p id="liveLock" class="status bad">LOCKED · Production account verification, durable risk ledger, and live order reconciliation are not complete.</p><button id="checkLiveReadiness" type="button">Run Production readiness check</button>
+<p id="liveReadinessDetails" class="muted">Read-only check. It will never submit an order or unlock live trading.</p>
 <p id="btcPrediction" class="muted">Running prediction test…</p>
 <p id="btcPredictionDetails" class="muted">Read-only model estimate. Coinbase spot is a proxy for Kalshi’s CF Benchmarks settlement index.</p>
 </div>\n<div class="card"><h2>Open Kalshi markets</h2><table><thead><tr><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last</th><th>Volume</th><th>Observation</th></tr></thead><tbody id="markets"><tr><td colspan="6">Loading…</td></tr></tbody></table>
@@ -433,6 +434,20 @@ async function loadAccount(){
   $('accountPositions').textContent=Array.isArray(d.positions)?d.positions.length:'—';
  }catch(e){$('accountStatus').textContent='Could not check Kalshi account connection.';}
 }
+async function loadLiveReadiness(){
+ try{
+  const r=await fetch('/api/live-readiness');const d=await r.json();
+  const blockers=d.blockers||[];
+  $('liveReadinessDetails').textContent=d.ready_for_live_trading
+   ? 'Pre-release checks passed. Emergency stop and live switch remain locked until a separate controlled release.'
+   : 'NOT READY · '+blockers.join(' · ');
+  $('liveReadinessDetails').className='status '+(d.ready_for_live_trading?'ok':'bad');
+ }catch(e){
+  $('liveReadinessDetails').textContent='Readiness check unavailable. Live trading remains disabled.';
+  $('liveReadinessDetails').className='status bad';
+ }
+}
+$('checkLiveReadiness').addEventListener('click',loadLiveReadiness);
 async function loadMarkets(){
  try{
   const r=await fetch('/api/markets');if(!r.ok)throw Error();const d=await r.json();

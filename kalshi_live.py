@@ -326,7 +326,7 @@ class KalshiLiveOrderClient:
         if cost_cents <= 0 or cost_cents > max_trade:
             raise RiskLimitError(f"Order cost {cost_cents} cents exceeds the 50-cent per-order cap.")
         order_id = client_order_id or str(uuid.uuid4())
-        if not re.fullmatch(r"[A-Za-z0-9_\\-:+=/]{1,64}", order_id):
+        if not re.fullmatch(r"[-A-Za-z0-9_:+=/]{1,64}", order_id):
             raise ValueError("client_order_id contains unsupported characters or is too long.")
         ledger = DailyRiskLedger(db_path)
         ledger.reserve(order_id, ticker, cost_cents, daily_cap)

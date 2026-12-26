@@ -62,6 +62,7 @@ def prediction():
         "strategy_validation_holdout_markets": 500,
         "yes_bid": 0.40,
         "yes_ask": 0.42,
+        "no_ask": 0.60,
     }
 
 
@@ -76,14 +77,25 @@ class DemoAutoTests(unittest.TestCase):
 
     def test_submits_only_demo_order_after_durable_reservation(self):
         ledger = FakeLedger
-        with patch("demo_auto.DailyRiskLedger", ledger):
-            result = run_demo_prediction_order(self.env, prediction, self.client, FakeLifecycle())
+        validation = {
+            "status": "PASS",
+            "validation_gates": {
+                "at_least_500_out_of_sample_markets": True,
+                "at_least_100_qualifying_holdout_trades": True,
+                "positive_fee_and_slippage_adjusted_pnl": True,
+                "model_brier_beats_market_midpoint_baseline": True,
+            },
+        }
+        with patch("btc_validation.validation_status", return_value=validation):
+            with patch("demo_auto.DailyRiskLedger", ledger):
+                result = run_demo_prediction_order(self.env, prediction, self.client, FakeLifecycle())
         self.assertEqual(result["status"], "submitted_demo")
         self.assertEqual(result["environment"], "demo")
         self.assertFalse(result["real_orders_sent"])
         self.assertEqual(self.client.calls[0][0], ("KXBTC15M-TEST", "yes", 42, 1))
-        self.assertLessEqual(result["reserved_risk_cents"], 100)
+        self.assertLessEqual(result["reserved_risk_cents"], 50)
         self.assertEqual(result["estimated_fee_cents"], 2)
+        self.assertEqual(result["estimated_slippage_cents"], 1)
 
     def test_disabled_by_default(self):
         env = dict(self.env)

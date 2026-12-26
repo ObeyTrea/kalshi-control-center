@@ -120,6 +120,9 @@ def _collect_endpoint(path, database_url, connect):
                           result, settled_at, path, now, raw))
                     stored += 1
         page_count += 1
+        print("btc_official_settlement_page", path, page_count,
+              "markets", len(markets), "upserted", stored,
+              "skipped", skipped, flush=True)
         cursor = payload.get("cursor")
         if not cursor:
             break
@@ -215,6 +218,9 @@ def start_official_settlement_collector():
         print("btc_official_settlement_collector_disabled DATABASE_URL_NOT_CONFIGURED", flush=True)
         return
 
+    from urllib.parse import urlsplit
+    database_name = urlsplit(database_url).path.lstrip("/").split("/", 1)[0] or "default"
+
     def worker():
         while True:
             try:
@@ -222,7 +228,7 @@ def start_official_settlement_collector():
                 with psycopg.connect(database_url, connect_timeout=10) as db:
                     with db.cursor() as cur:
                         _ensure_table(cur)
-                print("btc_official_settlement_storage_ready", flush=True)
+                print("btc_official_settlement_storage_ready", "database", database_name, flush=True)
                 result = import_official_settlements(database_url=database_url, connect=lambda url: psycopg.connect(url, connect_timeout=10))
                 print("btc_official_settlement_import", json.dumps(result, default=str), flush=True)
             except Exception as exc:

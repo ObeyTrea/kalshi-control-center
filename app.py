@@ -585,28 +585,34 @@ refresh();setInterval(refresh,60000);
     def log_message(self, fmt, *args):
         print("http", self.address_string(), fmt % args)
 
+def start_demo_reconciliation_worker():
+    """Reconcile existing Demo orders independently of whether new automation is enabled."""
+    if not os.environ.get("LIVE_RISK_DB", "").startswith(("postgres://", "postgresql://")):
+        return
+    def worker():
+        while True:
+            try:
+                result = reconcile_demo_orders()
+                if result.get("reconciled"):
+                    print("demo_reconciliation", json.dumps({
+                        "status": result.get("status"),
+                        "reconciled": result.get("reconciled"),
+                    }))
+            except Exception as exc:
+                print("demo_reconciliation_error", type(exc).__name__)
+            time.sleep(60)
+    threading.Thread(target=worker, name="demo-order-reconciliation", daemon=True).start()
+
+
 def start_demo_hourly_scheduler():
     """Run Demo-only prediction workflow hourly when explicitly enabled."""
     if os.environ.get("DEMO_AUTO_TRADING_ENABLED") != "1":
         return
     def worker():
-        try:
-            recovery = reconcile_demo_orders()
-            print("demo_startup_reconciliation", json.dumps({
-                "status": recovery.get("status"),
-                "reconciled": recovery.get("reconciled"),
-            }))
-        except Exception as exc:
-            print("demo_startup_reconciliation_error", type(exc).__name__)
         while True:
             delay = 3600 - (time.time() % 3600)
             time.sleep(delay)
             try:
-                recovery = reconcile_demo_orders()
-                print("demo_hourly_reconciliation", json.dumps({
-                    "status": recovery.get("status"),
-                    "reconciled": recovery.get("reconciled"),
-                }))
                 result = run_demo_prediction_order()
                 print("demo_hourly_workflow", json.dumps({
                     "status": result.get("status"),
@@ -620,6 +626,7 @@ def start_demo_hourly_scheduler():
 
 
 if __name__ == "__main__":
+    start_demo_reconciliation_worker()
     start_demo_hourly_scheduler()
     port = int(os.environ.get("PORT", "10000"))
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

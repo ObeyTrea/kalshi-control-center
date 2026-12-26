@@ -423,7 +423,7 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <p id="liveLock" class="status bad">LOCKED · Production account verification, durable risk ledger, and live order reconciliation are not complete.</p><button id="checkLiveReadiness" type="button">Run Production readiness check</button>
 <p id="liveReadinessDetails" class="muted">Read-only check. It will never submit an order or unlock live trading.</p>
 <p id="btcPrediction" class="muted">Running prediction test…</p>
-<p id="btcPredictionDetails" class="muted">Read-only model estimate. Coinbase spot is a proxy for Kalshi’s CF Benchmarks settlement index.</p>
+<p id="btcPredictionDetails" class="muted">Read-only model estimate. CF-BRTI spot is a proxy for Kalshi’s CF Benchmarks settlement index.</p>
 </div>\n<div class="card"><h2>Open Kalshi markets</h2><table><thead><tr><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last</th><th>Volume</th><th>Observation</th></tr></thead><tbody id="markets"><tr><td colspan="6">Loading…</td></tr></tbody></table>
 <p><small>Reloads every 60 seconds. REST market data can be briefly delayed; it is not an executable quote.</small></p></div>
 <div class="card"><h2>Record a paper trade</h2>
@@ -507,7 +507,7 @@ async function loadBtcPrediction(){
  $("btcNoBidLabel").textContent="Bid "+(Number(d.no_bid??(1-d.yes_ask))*100).toFixed(1)+"¢";
  if(btcSide)chooseBtcSide(btcSide);
  $("btcPrediction").textContent=d.direction+" · model YES "+(d.model_yes_probability*100).toFixed(1)+"% · Kalshi midpoint "+(d.market_midpoint_probability*100).toFixed(1)+"%";
- $("btcPredictionDetails").textContent=d.seconds_left+"s left · target $"+d.target_price_usd.toLocaleString()+" · Coinbase $"+d.coinbase_spot_usd.toLocaleString()+" · model gap "+(d.model_minus_market*100).toFixed(1)+" percentage points. "+d.settlement_basis_warning+" "+d.model_warning;
+ $("btcPredictionDetails").textContent=d.seconds_left+"s left · target $"+d.target_price_usd.toLocaleString()+" · CF-BRTI $"+d.brti_spot_usd.toLocaleString()+" · model gap "+(d.model_minus_market*100).toFixed(1)+" percentage points. "+d.settlement_basis_warning+" "+d.model_warning;
  }catch(e){$("btcMarketTitle").textContent="BTC market unavailable";$("btcPrediction").textContent="TEST NOT AVAILABLE: "+e.message;$("btcPredictionDetails").textContent="No trade was submitted.";}
 }\nasync function loadPaper(){
  const r=await fetch('/api/paper/status');const d=await r.json();

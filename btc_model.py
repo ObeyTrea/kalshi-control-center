@@ -184,17 +184,19 @@ def validate(rows, train_fraction=0.70, slippage_cents=1):
     trade_pnls, trade_wins = [], 0
     for row, p in zip(test, probs):
         options = []
-        yes_net_edge = p - row["yes_ask"] - fee_cents(row["yes_ask"])/100 - slippage_cents/100
-        no_net_edge = (1-p) - row["no_ask"] - fee_cents(row["no_ask"])/100 - slippage_cents/100
+        yes_cost = execution_cost(row["yes_ask"], slippage_cents)
+        no_cost = execution_cost(row["no_ask"], slippage_cents)
+        yes_net_edge = p - yes_cost["all_in_cents"] / 100.0
+        no_net_edge = (1-p) - no_cost["all_in_cents"] / 100.0
         if yes_net_edge >= EDGE_THRESHOLD:
-            options.append(("yes", row["yes_ask"], yes_net_edge))
+            options.append(("yes", yes_net_edge, yes_cost["all_in_cents"]))
         if no_net_edge >= EDGE_THRESHOLD:
-            options.append(("no", row["no_ask"], no_net_edge))
+            options.append(("no", no_net_edge, no_cost["all_in_cents"]))
         if not options:
             continue
-        side, ask, _ = max(options, key=lambda v: v[2])
+        side, _net_edge, all_in_cents = max(options, key=lambda v: v[1])
         won = bool(row["y"]) if side == "yes" else not bool(row["y"])
-        pnl = (100 if won else 0) - round(ask*100) - fee_cents(ask) - slippage_cents
+        pnl = (100 if won else 0) - all_in_cents
         trade_pnls.append(pnl)
         trade_wins += int(won)
     count = len(trade_pnls)

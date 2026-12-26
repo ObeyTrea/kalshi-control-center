@@ -63,6 +63,17 @@ def main() -> int:
         if status.get("execution_allowed") is not False:
             raise RuntimeError("Validation endpoint did not fail closed.")
 
+        # Independently exercise the bot's own Production private account
+        # connection. The endpoint performs GET-only balance/positions/orders/fills reads.
+        account = get_json(f"{base_url}/api/account/status", username, password)
+        if account.get("authenticated") is not True:
+            raise RuntimeError("Production private account authentication is not working.")
+        if not all(isinstance(account.get(key), list) for key in ("positions", "orders", "fills")):
+            raise RuntimeError("Production private account response is missing positions, orders, or fills.")
+        read_summary = account.get("read_summary")
+        if not isinstance(read_summary, dict) or read_summary.get("read_only") is not True:
+            raise RuntimeError("Production account read summary is missing its read-only confirmation.")
+
         print(json.dumps({
             "collection": "success",
             "market_ticker": prediction.get("market_ticker"),
@@ -74,6 +85,12 @@ def main() -> int:
             "labeled_markets": status.get("labeled_markets"),
             "holdout_markets": status.get("holdout_markets"),
             "qualifying_holdout_trades": status.get("qualifying_holdout_trades"),
+            "production_account_authenticated": True,
+            "production_positions_read": read_summary.get("positions_count"),
+            "production_recent_orders_read": read_summary.get("orders_count"),
+            "production_recent_fills_read": read_summary.get("fills_count"),
+            "production_orders_history_truncated": read_summary.get("orders_truncated"),
+            "production_fills_history_truncated": read_summary.get("fills_truncated"),
             "execution_allowed": False,
             "real_orders_sent": False,
         }, sort_keys=True))

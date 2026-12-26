@@ -50,7 +50,7 @@ class DemoLifecycleTests(unittest.TestCase):
         self.assertEqual(client.cancelled,[("order-1","KXBTC15M-TEST")])
         self.assertEqual(result["state"],"awaiting_settlement")
         self.assertEqual(result["filled_count"],"0.40")
-        self.assertEqual(store.updates[-1][1]["remaining"],"0.00")
+        self.assertEqual(str(store.updates[-1][1]["remaining"]),"0.00")
 
     def test_settlement_is_only_marked_from_final_market_result(self):
         client = FakeClient(

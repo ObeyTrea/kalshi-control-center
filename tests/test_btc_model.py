@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from btc_model import DatasetError, LogisticModel, load_dataset, validate, fee_cents
+from btc_model import DatasetError, LogisticModel, load_dataset, validate, fee_cents, execution_cost
 
 
 def synthetic_rows(n=700):

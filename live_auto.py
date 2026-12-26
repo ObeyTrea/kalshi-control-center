@@ -53,12 +53,13 @@ def choose_live_candidate(prediction, max_all_in_cents=MAX_ALL_IN_CENTS,
     ):
         price_cents = math.ceil(ask * 100.0 - 1e-12)
         fee = fee_cents(ask)
-        all_in = price_cents + fee + slippage_cents
+        conservative_fee = fee_cents(price_cents / 100.0)
+        all_in = price_cents + conservative_fee + slippage_cents
         if edge >= EDGE_THRESHOLD and all_in <= max_all_in_cents:
             choices.append({
                 "side": side,
                 "price_cents": price_cents,
-                "fee_cents": fee,
+                "fee_cents": conservative_fee,
                 "slippage_cents": slippage_cents,
                 "all_in_cost_cents": all_in,
                 "net_edge": edge,

@@ -828,6 +828,8 @@ def start_demo_hourly_scheduler():
 
 
 if __name__ == "__main__":
+    from demo_lifecycle_probe import start_demo_lifecycle_probe
+    start_demo_lifecycle_probe()
     start_demo_readonly_verifier()
     start_production_readonly_verifier()
     start_production_reconciliation_worker()

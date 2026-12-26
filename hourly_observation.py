@@ -7,7 +7,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from btc_prediction import run_prediction
+from btc_prediction import PredictionDataError, run_prediction
 from btc_validation import record_observation
 
 
@@ -20,6 +20,7 @@ def collect_hourly_observation(prediction_fn=None, record_fn=None):
         return {
             "status": "PREDICTION_UNAVAILABLE",
             "error_type": type(exc).__name__,
+            "reason": str(exc)[:200] if isinstance(exc, PredictionDataError) else "Prediction failed.",
             "execution_allowed": False,
             "real_orders_sent": False,
         }

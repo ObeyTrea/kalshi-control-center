@@ -26,7 +26,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 
 
-PRODUCTION_BASE = "https://external-api.kalshi.com/trade-api/v2"
+PRODUCTION_READ_BASE = "https://external-api-read.kalshi.com/trade-api/v2"
+PRODUCTION_TRADE_BASE = "https://external-api.kalshi.com/trade-api/v2"
 ORDER_PATH = "/trade-api/v2/portfolio/events/orders"
 MAX_ORDER_CENTS = 50
 MAX_DAILY_RISK_CENTS = 200
@@ -222,8 +223,9 @@ class KalshiLiveOrderClient:
         timestamp = str(int(time.time() * 1000))
         signature = self._signature(pem, timestamp, method, path)
         payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
+        base_url = PRODUCTION_READ_BASE if method.upper() == "GET" else PRODUCTION_TRADE_BASE
         req = Request(
-            PRODUCTION_BASE + path.removeprefix("/trade-api/v2"),
+            base_url + path.removeprefix("/trade-api/v2"),
             data=payload,
             method=method,
             headers={

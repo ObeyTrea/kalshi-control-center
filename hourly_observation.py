@@ -1,10 +1,12 @@
 """Read-only hourly CF-BRTI observation collector; this module never places orders."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
 import time
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 
 from btc_prediction import PredictionDataError, run_prediction
@@ -12,9 +14,68 @@ from btc_validation import record_observation
 from btc_reference_benchmark import build_reference_benchmark, record_reference_snapshot
 
 
+def storage_status(database_url=None, connect=None, expected_prediction=None, expected_benchmark=None):
+    """Read back storage identity and persisted counts without exposing credentials."""
+    url = database_url if database_url is not None else os.environ.get("LIVE_RISK_DB", "").strip()
+    if not url.startswith(("postgres://", "postgresql://")):
+        return {"configured": False, "status": "DATABASE_UNAVAILABLE", "execution_allowed": False}
+    if connect is None:
+        import psycopg
+        connect = psycopg.connect
+    parsed = urlsplit(url)
+    target = f"{parsed.hostname or ''}/{parsed.path.lstrip('/')}"
+    fingerprint = hashlib.sha256(target.encode("utf-8")).hexdigest()[:12]
+    try:
+        with connect(url) as db:
+            with db.cursor() as cur:
+                cur.execute("""
+                    SELECT current_database(), current_schema(), current_user,
+                           (SELECT COUNT(*) FROM btc_signal_observations),
+                           (SELECT COUNT(*) FROM btc_reference_benchmark_observations),
+                           (SELECT MAX(generated_at_utc) FROM btc_signal_observations),
+                           (SELECT MAX(generated_at_utc) FROM btc_reference_benchmark_observations)
+                """)
+                row = cur.fetchone()
+                signal_verified = None
+                benchmark_verified = None
+                if expected_prediction:
+                    cur.execute("""
+                        SELECT EXISTS (
+                            SELECT 1 FROM btc_signal_observations
+                            WHERE market_ticker = %s AND generated_at_utc = %s
+                        )
+                    """, (expected_prediction.get("market_ticker"), expected_prediction.get("generated_at_utc")))
+                    signal_verified = bool(cur.fetchone()[0])
+                if expected_benchmark:
+                    cur.execute("""
+                        SELECT EXISTS (
+                            SELECT 1 FROM btc_reference_benchmark_observations
+                            WHERE benchmark_id = %s AND benchmark_version = %s
+                              AND generated_at_utc = %s
+                        )
+                    """, (expected_benchmark.get("benchmark_id"), expected_benchmark.get("benchmark_version"), expected_benchmark.get("generated_at_utc")))
+                    benchmark_verified = bool(cur.fetchone()[0])
+        return {
+            "configured": True, "status": "CONNECTED", "database": row[0],
+            "schema": row[1], "database_role": row[2],
+            "target_fingerprint": fingerprint,
+            "signal_rows": int(row[3] or 0), "benchmark_rows": int(row[4] or 0),
+            "latest_signal_at_utc": row[5].isoformat() if row[5] else None,
+            "latest_benchmark_at_utc": row[6].isoformat() if row[6] else None,
+            "signal_write_verified": signal_verified,
+            "benchmark_write_verified": benchmark_verified,
+            "execution_allowed": False,
+        }
+    except Exception as exc:
+        return {"configured": True, "status": "STORAGE_DIAGNOSTIC_ERROR",
+                "error_type": type(exc).__name__, "target_fingerprint": fingerprint,
+                "execution_allowed": False}
+
+
 def collect_reference_benchmark(benchmark_fn=None, record_fn=None):
     """Collect and persist an independent public-venue benchmark snapshot."""
     build = benchmark_fn or build_reference_benchmark
+    verify_runtime_storage = record_fn is None
     persist = record_fn or record_reference_snapshot
     try:
         snapshot = build()
@@ -35,12 +96,17 @@ def collect_reference_benchmark(benchmark_fn=None, record_fn=None):
             "execution_allowed": False,
             "real_orders_sent": False,
         }
+    storage = storage_status(expected_benchmark=snapshot) if saved and verify_runtime_storage else None
+    verified = storage.get("benchmark_write_verified") if storage else saved
+    if saved and verify_runtime_storage and verified is not True:
+        saved = False
     return {
-        "status": "BENCHMARK_RECORDED" if saved else "BENCHMARK_NOT_PERSISTED",
+        "status": "BENCHMARK_RECORDED" if saved else ("BENCHMARK_WRITE_UNVERIFIED" if storage else "BENCHMARK_NOT_PERSISTED"),
         "benchmark_id": snapshot.get("benchmark_id"),
         "generated_at_utc": snapshot.get("generated_at_utc"),
         "quality_status": snapshot.get("quality_status"),
         "observation_persisted": saved,
+        "storage": storage,
         "execution_allowed": False,
         "real_orders_sent": False,
     }
@@ -48,6 +114,7 @@ def collect_reference_benchmark(benchmark_fn=None, record_fn=None):
 
 def collect_hourly_observation(prediction_fn=None, record_fn=None):
     predict = prediction_fn or run_prediction
+    verify_runtime_storage = record_fn is None
     persist = record_fn or record_observation
     try:
         prediction = predict()
@@ -86,35 +153,57 @@ def collect_hourly_observation(prediction_fn=None, record_fn=None):
                 **diagnostic,
                 "market_ticker": prediction.get("market_ticker"),
                 "execution_allowed": False, "real_orders_sent": False}
+    storage = storage_status(expected_prediction=prediction) if saved and verify_runtime_storage else None
+    verified = storage.get("signal_write_verified") if storage else saved
+    if saved and verify_runtime_storage and verified is not True:
+        saved = False
     return {
-        "status": "OBSERVATION_RECORDED" if saved else "OBSERVATION_NOT_PERSISTED",
+        "status": "OBSERVATION_RECORDED" if saved else ("OBSERVATION_WRITE_UNVERIFIED" if storage else "OBSERVATION_NOT_PERSISTED"),
         "market_ticker": prediction.get("market_ticker"),
         "observation_persisted": saved,
         "candidate_side": prediction.get("candidate_side"),
         "generated_at_utc": prediction.get("generated_at_utc"),
+        "storage": storage,
         "execution_allowed": False,
         "real_orders_sent": False,
     }
 
 
-def start_hourly_observation_collector():
-    """Collect BTC signal and independent benchmark immediately, then hourly."""
+QUARTER_HOUR_COLLECTION_MINUTES = (10, 25, 40, 55)
+
+
+def seconds_until_next_collection(now=None):
+    """Seconds until five minutes before the next UTC quarter-hour close."""
+    now = datetime.now(timezone.utc) if now is None else now.astimezone(timezone.utc)
+    for minute in QUARTER_HOUR_COLLECTION_MINUTES:
+        if minute > now.minute:
+            target = now.replace(minute=minute, second=0, microsecond=0)
+            return max(0.0, (target - now).total_seconds())
+    target = (now.replace(minute=10, second=0, microsecond=0) + timedelta(hours=1))
+    return max(0.0, (target - now).total_seconds())
+
+
+def start_quarter_hour_observation_collector():
+    """Collect real CF-BRTI predictions and benchmark snapshots every 15 minutes."""
     database_url = os.environ.get("LIVE_RISK_DB", "").strip()
     if not database_url.startswith(("postgres://", "postgresql://")):
-        print("btc_hourly_observation_collector_disabled DATABASE_URL_NOT_CONFIGURED",
-              flush=True)
+        print("btc_quarter_hour_collector_disabled DATABASE_URL_NOT_CONFIGURED", flush=True)
         return
 
     def worker():
         while True:
+            delay = seconds_until_next_collection()
+            print(json.dumps({"event": "btc_quarter_hour_collector_waiting",
+                              "next_run_in_seconds": round(delay, 1),
+                              "schedule_minutes_utc": QUARTER_HOUR_COLLECTION_MINUTES}), flush=True)
+            time.sleep(max(1.0, delay))
             benchmark_result = collect_reference_benchmark()
             print("btc_reference_benchmark", json.dumps(benchmark_result, default=str), flush=True)
             result = collect_hourly_observation()
-            print("btc_hourly_observation", json.dumps(result, default=str), flush=True)
-            now = datetime.now(timezone.utc)
-            next_hour = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-            time.sleep(max(1.0, (next_hour - now).total_seconds()))
+            print("btc_quarter_hour_observation", json.dumps(result, default=str), flush=True)
+            health = storage_status()
+            print("btc_storage_health", json.dumps(health, default=str), flush=True)
 
-    print("btc_hourly_observation_collector_starting", flush=True)
-    threading.Thread(target=worker, name="btc-hourly-readonly-observer",
+    print("btc_quarter_hour_observation_collector_starting", flush=True)
+    threading.Thread(target=worker, name="btc-quarter-hour-readonly-observer",
                      daemon=True).start()

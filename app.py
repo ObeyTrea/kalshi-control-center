@@ -18,7 +18,7 @@ from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from kalshi_live import KalshiLiveOrderClient
 from live_auto import start_live_hourly_scheduler
 from btc_official_settlements import start_official_settlement_collector
-from hourly_observation import start_hourly_observation_collector
+from hourly_observation import start_quarter_hour_observation_collector
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 
@@ -512,6 +512,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("btc_official_settlement_status_error", type(exc).__name__)
                 return self.json_response(503, {"status": "UNAVAILABLE", "official_settlements": 0, "execution_allowed": False})
+        if self.path == "/api/btc/storage/status":
+            try:
+                from hourly_observation import storage_status
+                return self.json_response(200, storage_status())
+            except Exception as exc:
+                print("btc_storage_status_error", type(exc).__name__)
+                return self.json_response(503, {"status": "STORAGE_STATUS_UNAVAILABLE", "execution_allowed": False})
         if self.path == "/api/btc/validation/status":
             try:
                 from btc_validation import validation_status
@@ -874,7 +881,7 @@ if __name__ == "__main__":
     start_production_readonly_verifier()
     start_production_reconciliation_worker()
     start_official_settlement_collector()
-    start_hourly_observation_collector()
+    start_quarter_hour_observation_collector()
     start_demo_reconciliation_worker()
     start_demo_hourly_scheduler()
     port = int(os.environ.get("PORT", "10000"))

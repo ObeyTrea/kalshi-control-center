@@ -99,11 +99,17 @@ def reconcile_reservation(reservation, order, fills, market):
             },
         }
 
-    matched_fills = [
+    order_fills = [
         fill for fill in fills
         if str(fill.get("order_id") or "") == order_id
-        and str(fill.get("ticker") or fill.get("market_ticker") or ticker) == ticker
     ]
+    # A fill tied to this order must carry its own market identity. Do not
+    # silently assume the reservation ticker when the exchange omits it.
+    fill_identity_mismatch = any(
+        str(fill.get("ticker") or fill.get("market_ticker") or "") != ticker
+        for fill in order_fills
+    )
+    matched_fills = order_fills if not fill_identity_mismatch else []
     fill_count = sum((_decimal(fill.get("count_fp", fill.get("count"))) for fill in matched_fills),
                      Decimal("0"))
     reported_fill_count = _decimal(order.get("fill_count_fp", order.get("fill_count")), str(fill_count))
@@ -112,7 +118,10 @@ def reconcile_reservation(reservation, order, fills, market):
     result = str(market_data.get("result") or "").lower()
     settlement_ts = market_data.get("settlement_ts")
     market_final = result in ("yes", "no") and bool(settlement_ts)
-    if abs(fill_count - reported_fill_count) > Decimal("0.01"):
+    if fill_identity_mismatch:
+        state = "unknown"
+        reason = "fill_identity_mismatch"
+    elif fill_count != reported_fill_count:
         state = "unknown"
         reason = "fill_count_mismatch"
     else:
@@ -157,14 +166,26 @@ def _find_order(private_get, reservation):
     if exchange_order_id:
         try:
             payload = private_get("/portfolio/orders/" + quote(str(exchange_order_id), safe=""))
+        except Exception as exc:
+            # Only a genuine not-found response permits history recovery. Auth,
+            # rate-limit, transport, and server failures must remain visible.
+            status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+            response = getattr(exc, "response", None)
+            if status is None and response is not None:
+                status = getattr(response, "status_code", None)
+            if str(status) != "404":
+                raise
+        else:
             order = payload.get("order", payload) if isinstance(payload, dict) else {}
-            if (str(order.get("order_id") or "") == str(exchange_order_id)
-                    and (not order.get("client_order_id") or order.get("client_order_id") == client_id)
-                    and str(order.get("ticker") or order.get("market_ticker") or "") == ticker):
-                return order
-        except Exception:
-            # Fall back to ticker-scoped history to recover a lost/invalid exchange ID.
-            pass
+            if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+                order = payload["data"].get("order", order)
+            if not isinstance(order, dict) or not order:
+                raise RuntimeError("Kalshi returned an invalid order detail response during reconciliation")
+            if (str(order.get("order_id") or "") != str(exchange_order_id)
+                    or str(order.get("client_order_id") or "") != client_id
+                    or str(order.get("ticker") or order.get("market_ticker") or "") != ticker):
+                raise RuntimeError("Kalshi order detail identity mismatch during reconciliation")
+            return order
     orders = _fetch_ticker_pages(private_get, "/portfolio/orders", "orders", ticker)
     matches = [order for order in orders
                if str(order.get("client_order_id") or "") == client_id

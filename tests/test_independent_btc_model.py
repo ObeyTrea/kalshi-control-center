@@ -1,6 +1,6 @@
 import unittest
 from independent_btc import (
-    IndependentSignalError, parse_coinbase_candles, build_features, choose_bias
+    IndependentSignalError, parse_coinbase_candles, build_features, choose_bias, candidate_side
 )
 
 
@@ -37,6 +37,9 @@ class IndependentBtcTests(unittest.TestCase):
         self.assertEqual(choose_bias({"directional_score": 1.0}), "UP_BIAS")
         self.assertEqual(choose_bias({"directional_score": -1.0}), "DOWN_BIAS")
         self.assertEqual(choose_bias({"directional_score": 0.2}), "NO_CLEAR_BIAS")
+        self.assertEqual(candidate_side("UP_BIAS"), "yes")
+        self.assertEqual(candidate_side("DOWN_BIAS"), "no")
+        self.assertIsNone(candidate_side("NO_CLEAR_BIAS"))
 
     def test_no_order_execution_contract(self):
         source = open("independent_btc.py", encoding="utf-8").read()

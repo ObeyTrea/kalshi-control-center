@@ -44,24 +44,19 @@ def choose_live_candidate(prediction, max_all_in_cents=MAX_ALL_IN_CENTS,
         return None
 
     choices = []
-    for side, ask, edge in (
-        ("yes", yes_ask,
-         probability - yes_ask - fee_cents(yes_ask) / 100.0 - slippage_cents / 100.0),
-        ("no", no_ask,
-         (1.0 - probability) - no_ask - fee_cents(no_ask) / 100.0
-         - slippage_cents / 100.0),
+    for side, ask, fair_probability in (
+        ("yes", yes_ask, probability),
+        ("no", no_ask, 1.0 - probability),
     ):
-        price_cents = math.ceil(ask * 100.0 - 1e-12)
-        fee = fee_cents(ask)
-        conservative_fee = fee_cents(price_cents / 100.0)
-        all_in = price_cents + conservative_fee + slippage_cents
-        if edge >= EDGE_THRESHOLD and all_in <= max_all_in_cents:
+        cost = execution_cost(ask, slippage_cents)
+        edge = fair_probability - cost["all_in_cents"] / 100.0
+        if edge >= EDGE_THRESHOLD and cost["all_in_cents"] <= max_all_in_cents:
             choices.append({
                 "side": side,
-                "price_cents": price_cents,
-                "fee_cents": conservative_fee,
-                "slippage_cents": slippage_cents,
-                "all_in_cost_cents": all_in,
+                "price_cents": cost["price_cents"],
+                "fee_cents": cost["fee_cents"],
+                "slippage_cents": cost["slippage_cents"],
+                "all_in_cost_cents": cost["all_in_cents"],
                 "net_edge": edge,
             })
     return max(choices, key=lambda item: item["net_edge"]) if choices else None

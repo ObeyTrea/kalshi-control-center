@@ -163,6 +163,64 @@ def durable_ledger_status():
     }
 
 
+def production_readiness_snapshot():
+    """Return safe, read-only Production readiness diagnostics; never enables trading."""
+    blockers = []
+    production_mode = os.environ.get("KALSHI_ENV", "").strip().lower() == "production"
+    key_setup = production_key_status()
+    account = private_account_snapshot()
+    try:
+        ledger = durable_ledger_status()
+    except Exception as exc:
+        print("live_readiness_ledger_error", type(exc).__name__)
+        ledger = {"connected": False, "configured": bool(os.environ.get("LIVE_RISK_DB"))}
+
+    risk_caps = (
+        os.environ.get("LIVE_MAX_TRADE_CENTS") == "50"
+        and os.environ.get("LIVE_DAILY_RISK_CAP_CENTS") == "200"
+    )
+    emergency_stop_active = os.environ.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() != "OFF"
+    checks = {
+        "production_environment": production_mode,
+        "production_key_format_valid": bool(key_setup.get("ready_to_test")),
+        "production_read_only_authentication": bool(account.get("authenticated")),
+        "durable_postgres_ledger": bool(ledger.get("connected")),
+        "risk_caps_configured": risk_caps,
+        "emergency_stop_active": emergency_stop_active,
+        "live_switch_disabled": os.environ.get("LIVE_TRADING_ENABLED") != "1",
+        # These remain false until a complete, tested order/reconciliation release exists.
+        "complete_yes_no_order_lifecycle": False,
+        "strategy_validated_out_of_sample": False,
+    }
+    blocker_messages = {
+        "production_environment": "Kalshi Production environment is not selected.",
+        "production_key_format_valid": "Production private-key file and key ID are not verified.",
+        "production_read_only_authentication": "Production read-only account authentication has not passed.",
+        "durable_postgres_ledger": "Durable PostgreSQL risk ledger is not reachable.",
+        "risk_caps_configured": "Exact $0.50 per-order and $2.00 daily risk caps are not configured.",
+        "emergency_stop_active": "Emergency stop must remain active until the final controlled release.",
+        "complete_yes_no_order_lifecycle": "Complete YES/NO order, fill, cancel, settlement, and restart reconciliation is not implemented and tested.",
+        "strategy_validated_out_of_sample": "BTC 15-minute strategy has not passed fee-aware out-of-sample validation.",
+    }
+    for key, passed in checks.items():
+        if not passed and key != "live_switch_disabled":
+            blockers.append(blocker_messages[key])
+    ready = all(checks[key] for key in (
+        "production_environment", "production_key_format_valid",
+        "production_read_only_authentication", "durable_postgres_ledger",
+        "risk_caps_configured", "complete_yes_no_order_lifecycle",
+        "strategy_validated_out_of_sample",
+    ))
+    return {
+        "ready_for_live_trading": ready,
+        "live_trading_enabled": False,
+        "checks": checks,
+        "blockers": blockers,
+        "account_message": account.get("message", "Production account status unavailable."),
+        "ledger_configured": bool(ledger.get("configured")),
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, content, kind="text/html; charset=utf-8"):
         body = content.encode("utf-8") if isinstance(content, str) else content
@@ -234,6 +292,16 @@ class Handler(BaseHTTPRequestHandler):
                     "configured": bool(os.environ.get("LIVE_RISK_DB")),
                     "live_trading_enabled": False,
                     "error": "Durable risk ledger is unavailable; live trading remains disabled.",
+                })
+        if self.path == "/api/live-readiness":
+            try:
+                return self.json_response(200, production_readiness_snapshot())
+            except Exception as exc:
+                print("live_readiness_check_error", type(exc).__name__)
+                return self.json_response(503, {
+                    "ready_for_live_trading": False,
+                    "live_trading_enabled": False,
+                    "error": "Production readiness check failed; live trading remains disabled.",
                 })
         if self.path == "/api/markets":
             try:

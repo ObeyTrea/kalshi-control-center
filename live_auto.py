@@ -1,0 +1,193 @@
+"""Production hourly BTC automation, permanently fail-closed behind readiness gates.
+
+This module is intentionally inert unless the user explicitly enables all three
+controls: LIVE_AUTO_TRADING_ENABLED=1, LIVE_TRADING_ENABLED=1, and
+LIVE_EMERGENCY_STOP=OFF. The readiness provider must independently report
+execution_allowed=True after the lifecycle and strategy gates pass.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import time
+from datetime import datetime, timedelta, timezone
+
+from btc_model import EDGE_THRESHOLD, fee_cents
+from btc_prediction import run_prediction
+from btc_validation import record_observation, validation_status
+from kalshi_live import KalshiLiveOrderClient
+
+
+MAX_ALL_IN_CENTS = 50
+SLIPPAGE_CENTS = 1
+DAILY_CAP_CENTS = 200
+
+
+def choose_live_candidate(prediction, max_all_in_cents=MAX_ALL_IN_CENTS,
+                          slippage_cents=SLIPPAGE_CENTS):
+    """Choose the best YES/NO side using the same fee-aware edge as validation."""
+    if not isinstance(prediction, dict):
+        return None
+    try:
+        probability = float(prediction["model_yes_probability"])
+        yes_ask = float(prediction["yes_ask"])
+        no_ask = float(prediction["no_ask"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(math.isfinite(value) for value in (probability, yes_ask, no_ask)):
+        return None
+    if not (0.0 <= probability <= 1.0
+            and 0.01 <= yes_ask <= 0.99
+            and 0.01 <= no_ask <= 0.99):
+        return None
+
+    choices = []
+    for side, ask, edge in (
+        ("yes", yes_ask,
+         probability - yes_ask - fee_cents(yes_ask) / 100.0 - slippage_cents / 100.0),
+        ("no", no_ask,
+         (1.0 - probability) - no_ask - fee_cents(no_ask) / 100.0
+         - slippage_cents / 100.0),
+    ):
+        price_cents = math.ceil(ask * 100.0 - 1e-12)
+        fee = fee_cents(ask)
+        all_in = price_cents + fee + slippage_cents
+        if edge >= EDGE_THRESHOLD and all_in <= max_all_in_cents:
+            choices.append({
+                "side": side,
+                "price_cents": price_cents,
+                "fee_cents": fee,
+                "slippage_cents": slippage_cents,
+                "all_in_cost_cents": all_in,
+                "net_edge": edge,
+            })
+    return max(choices, key=lambda item: item["net_edge"]) if choices else None
+
+
+def _controls_enabled(environ=None):
+    env = os.environ if environ is None else environ
+    return (
+        env.get("LIVE_AUTO_TRADING_ENABLED") == "1"
+        and env.get("LIVE_TRADING_ENABLED") == "1"
+        and env.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() == "OFF"
+        and env.get("KALSHI_ENV", "").strip().lower() == "production"
+        and env.get("LIVE_MAX_TRADE_CENTS") == "50"
+        and env.get("LIVE_DAILY_RISK_CAP_CENTS") == "200"
+        and env.get("LIVE_RISK_ACK") == "I_ACCEPT_LIVE_RISK_LIMITS"
+    )
+
+
+def run_live_prediction_order(readiness_provider, client_factory=None,
+                              prediction_fn=None, record_fn=None,
+                              validation_fn=None, environ=None):
+    """Run at most one idempotent Production order if every independent gate passes."""
+    env = os.environ if environ is None else environ
+    if not _controls_enabled(env):
+        return {
+            "status": "BLOCKED_CONTROLS",
+            "reason": "Live automation, Production switch, emergency-stop, or risk acknowledgement controls are not all enabled.",
+            "orders_submitted": False,
+            "execution_allowed": False,
+        }
+
+    readiness = readiness_provider()
+    if not readiness.get("execution_allowed"):
+        return {
+            "status": "BLOCKED_READINESS",
+            "blockers": readiness.get("blockers", []),
+            "orders_submitted": False,
+            "execution_allowed": False,
+        }
+
+    validation = (readiness.get("strategy_validation") or
+                  (validation_fn or validation_status)())
+    if validation.get("status") != "PASS" or not all(
+        (validation.get("validation_gates") or {}).values()
+    ):
+        return {
+            "status": "BLOCKED_VALIDATION",
+            "validation": validation,
+            "orders_submitted": False,
+            "execution_allowed": False,
+        }
+
+    predict = prediction_fn or run_prediction
+    persist = record_fn or record_observation
+    prediction = predict()
+    if not persist(prediction):
+        return {
+            "status": "BLOCKED_OBSERVATION_STORE",
+            "orders_submitted": False,
+            "execution_allowed": False,
+        }
+    if prediction.get("status") != "PREDICTION_AVAILABLE":
+        return {
+            "status": "NO_EXECUTABLE_PREDICTION",
+            "reason": prediction.get("no_trade_reason"),
+            "orders_submitted": False,
+            "execution_allowed": False,
+        }
+    if float(prediction.get("seconds_left") or 0) <= 90:
+        return {
+            "status": "SKIPPED_MARKET_TOO_CLOSE_TO_SETTLEMENT",
+            "orders_submitted": False,
+            "execution_allowed": False,
+        }
+
+    ticker = prediction.get("market_ticker")
+    if not isinstance(ticker, str) or not ticker.startswith("KXBTC15M-"):
+        return {"status": "SKIPPED_NON_BTC15M_MARKET",
+                "orders_submitted": False, "execution_allowed": False}
+    candidate = choose_live_candidate(prediction)
+    if candidate is None:
+        return {"status": "NO_FEE_AWARE_EDGE_WITHIN_CAP",
+                "orders_submitted": False, "execution_allowed": False}
+
+    close_time = str(prediction.get("close_time_utc") or "")
+    seed = f"{ticker}|{candidate['side']}|{close_time}"
+    client_order_id = "BTC-SENTINEL-LIVE-" + hashlib.sha256(seed.encode()).hexdigest()[:24]
+    client = (client_factory or KalshiLiveOrderClient)()
+    method = client.place_yes_bid if candidate["side"] == "yes" else client.place_no_bid
+    order = method(
+        ticker=ticker,
+        price_cents=candidate["price_cents"],
+        count=1,
+        client_order_id=client_order_id,
+    )
+    return {
+        "status": "ORDER_ACCEPTED",
+        "ticker": ticker,
+        "side": candidate["side"],
+        "price_cents": candidate["price_cents"],
+        "estimated_fee_cents": candidate["fee_cents"],
+        "estimated_slippage_cents": candidate["slippage_cents"],
+        "estimated_all_in_cents": candidate["all_in_cost_cents"],
+        "net_edge": candidate["net_edge"],
+        "order": order,
+        "orders_submitted": True,
+        "execution_allowed": True,
+    }
+
+
+def start_live_hourly_scheduler(readiness_provider):
+    """Start only when explicitly enabled; run once at each UTC hour boundary."""
+    if os.environ.get("LIVE_AUTO_TRADING_ENABLED") != "1":
+        return None
+
+    def worker():
+        while True:
+            now = datetime.now(timezone.utc)
+            next_hour = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+            time.sleep(max(1.0, (next_hour - now).total_seconds()))
+            try:
+                result = run_live_prediction_order(readiness_provider)
+                print("btc_live_hourly_execution", json.dumps(result, default=str), flush=True)
+            except Exception as exc:
+                print("btc_live_hourly_execution_error", type(exc).__name__, flush=True)
+
+    import threading
+    thread = threading.Thread(target=worker, name="btc-live-hourly-execution", daemon=True)
+    thread.start()
+    return thread

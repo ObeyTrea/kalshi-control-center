@@ -1,5 +1,5 @@
 import unittest
-from btc_prediction import _best, fair_yes_probability, PredictionDataError, _parse_time
+from btc_prediction import _best, fair_yes_probability, PredictionDataError, _parse_time, executable_orderbook_quotes
 
 
 class PredictionMathTests(unittest.TestCase):
@@ -20,6 +20,32 @@ class PredictionMathTests(unittest.TestCase):
         self.assertIsNone(_best([]))
         self.assertIsNone(_best(None))
 
+
+    def test_one_sided_orderbook_is_recordable_but_not_executable(self):
+        quotes = executable_orderbook_quotes({
+            "yes_dollars": [["0.9600", "100.00"]],
+            "no_dollars": [],
+        })
+        self.assertFalse(quotes["executable"])
+        self.assertIsNone(quotes["yes_ask"])
+        self.assertAlmostEqual(quotes["no_ask"], 0.04)
+        self.assertIsNotNone(quotes["reason"])
+
+    def test_two_sided_orderbook_produces_executable_asks(self):
+        quotes = executable_orderbook_quotes({
+            "yes_dollars": [["0.9600", "100.00"]],
+            "no_dollars": [["0.0300", "100.00"]],
+        })
+        self.assertTrue(quotes["executable"])
+        self.assertAlmostEqual(quotes["yes_ask"], 0.97)
+        self.assertAlmostEqual(quotes["no_ask"], 0.04)
+
+    def test_crossed_orderbook_fails_closed(self):
+        with self.assertRaises(PredictionDataError):
+            executable_orderbook_quotes({
+                "yes_dollars": [["0.9800", "100.00"]],
+                "no_dollars": [["0.0500", "100.00"]],
+            })
 
     def test_candidate_side_requires_minimum_edge(self):
         from btc_prediction import candidate_side_from_edge

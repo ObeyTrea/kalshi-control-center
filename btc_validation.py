@@ -197,6 +197,8 @@ def validation_status(database_url=None, connect=None):
                   AND settlement_source = 'KALSHI_OFFICIAL'
                   AND settlement_time_utc IS NOT NULL
                   AND generated_at_utc < settlement_time_utc
+                  AND yes_ask IS NOT NULL
+                  AND no_ask IS NOT NULL
                 ORDER BY market_ticker, generated_at_utc DESC
             """)
             rows = cur.fetchall()

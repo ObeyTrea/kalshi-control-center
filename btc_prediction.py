@@ -48,6 +48,29 @@ def _best(values):
     return max(parsed) if parsed else None
 
 
+def executable_orderbook_quotes(orderbook):
+    """Return executable asks when available; preserve one-sided books as unexecutable."""
+    yes_bid = _best(orderbook.get("yes_dollars") or orderbook.get("yes"))
+    no_bid = _best(orderbook.get("no_dollars") or orderbook.get("no"))
+    yes_ask = 1.0 - no_bid if no_bid is not None else None
+    no_ask = 1.0 - yes_bid if yes_bid is not None else None
+    if yes_ask is not None and no_ask is not None:
+        if not (0 < yes_bid < 1 and 0 < no_bid < 1
+                and 0 < yes_ask < 1 and 0 < no_ask < 1
+                and yes_bid <= yes_ask):
+            raise PredictionDataError("Kalshi order book is crossed or has invalid prices.")
+        executable = True
+        reason = None
+    else:
+        executable = False
+        reason = "One-sided Kalshi order book; executable asks cannot be calculated."
+    return {
+        "yes_bid": yes_bid, "no_bid": no_bid,
+        "yes_ask": yes_ask, "no_ask": no_ask,
+        "executable": executable, "reason": reason,
+    }
+
+
 def fair_yes_probability(spot, target, seconds_left, sigma_per_sqrt_second):
     """Exploratory normal approximation; not a calibrated probability."""
     if seconds_left <= 0 or sigma_per_sqrt_second <= 0:
@@ -140,20 +163,30 @@ def run_prediction(brti_client=None):
 
     book = _get_json(f"{KALSHI_READ}/markets/{urllib.parse.quote(market['ticker'], safe='')}/orderbook")
     orderbook = book.get("orderbook_fp") or book.get("orderbook") or {}
-    yes_bid = _best(orderbook.get("yes_dollars") or orderbook.get("yes"))
-    no_bid = _best(orderbook.get("no_dollars") or orderbook.get("no"))
-    if yes_bid is None or no_bid is None:
-        raise PredictionDataError("Both YES and NO bids are required to calculate executable asks.")
-    yes_ask, no_ask = 1.0 - no_bid, 1.0 - yes_bid
-    if not (0 < yes_bid < 1 and 0 < yes_ask < 1 and 0 < no_ask < 1 and yes_bid <= yes_ask):
-        raise PredictionDataError("Kalshi order book is crossed or has invalid prices.")
+    quotes = executable_orderbook_quotes(orderbook)
+    yes_bid, no_bid = quotes["yes_bid"], quotes["no_bid"]
+    yes_ask, no_ask = quotes["yes_ask"], quotes["no_ask"]
 
     fair = fair_yes_probability(spot, target, seconds_left, sigma)
-    midpoint = (yes_bid + yes_ask) / 2.0
-    edge = fair - midpoint
-    direction = "UP EDGE" if edge >= 0.03 else "DOWN EDGE" if edge <= -0.03 else "NO CLEAR EDGE"
+    if quotes["executable"]:
+        midpoint = (yes_bid + yes_ask) / 2.0
+        edge = fair - midpoint
+        direction = "UP EDGE" if edge >= 0.03 else "DOWN EDGE" if edge <= -0.03 else "NO CLEAR EDGE"
+        candidate_side = candidate_side_from_edge(edge)
+        prediction_status = "PREDICTION_AVAILABLE"
+        no_trade_reason = None
+    else:
+        midpoint = None
+        edge = None
+        direction = "UNEXECUTABLE ORDERBOOK"
+        candidate_side = None
+        prediction_status = "UNEXECUTABLE_ORDERBOOK"
+        no_trade_reason = quotes["reason"]
     return {
         "mode": "READ_ONLY_BRTI_PREDICTION_TEST",
+        "status": prediction_status,
+        "execution_allowed": False,
+        "no_trade_reason": no_trade_reason,
         "real_orders_sent": False,
         "series_ticker": "KXBTC15M",
         "market_ticker": market["ticker"],
@@ -162,16 +195,16 @@ def run_prediction(brti_client=None):
         "seconds_left": round(seconds_left, 1),
         "target_price_usd": round(target, 2),
         "brti_spot_usd": round(spot, 2),
-        "yes_bid": round(yes_bid, 4),
-        "yes_ask": round(yes_ask, 4),
-        "no_ask": round(no_ask, 4),
-        "market_midpoint_probability": round(midpoint, 4),
+        "yes_bid": round(yes_bid, 4) if yes_bid is not None else None,
+        "no_bid": round(no_bid, 4) if no_bid is not None else None,
+        "yes_ask": round(yes_ask, 4) if yes_ask is not None else None,
+        "no_ask": round(no_ask, 4) if no_ask is not None else None,
+        "market_midpoint_probability": round(midpoint, 4) if midpoint is not None else None,
         "model_yes_probability": round(fair, 4),
-        "model_minus_market": round(edge, 4),
+        "model_minus_market": round(edge, 4) if edge is not None else None,
         "direction": direction,
-        # Preserve the side selected by the model as a research label.
-        # A neutral signal remains None and is not counted as a candidate trade.
-        "candidate_side": candidate_side_from_edge(edge),
+        # One-sided books are saved for research but are never trade candidates.
+        "candidate_side": candidate_side,
         "volatility_usd_per_sqrt_second": round(sigma, 6),
         "features": features,
         "settlement_data_source": "CF_BRTI",

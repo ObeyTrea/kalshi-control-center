@@ -103,9 +103,14 @@ def run_live_prediction_order(readiness_provider, client_factory=None,
 
     validation = (readiness.get("strategy_validation") or
                   (validation_fn or validation_status)())
-    if validation.get("status") != "PASS" or not all(
-        (validation.get("validation_gates") or {}).values()
-    ):
+    required_gates = (
+        "at_least_500_out_of_sample_markets",
+        "at_least_100_qualifying_holdout_trades",
+        "positive_fee_and_slippage_adjusted_pnl",
+        "model_brier_beats_market_midpoint_baseline",
+    )
+    gates = validation.get("validation_gates") or {}
+    if validation.get("status") != "PASS" or not all(gates.get(key) is True for key in required_gates):
         return {
             "status": "BLOCKED_VALIDATION",
             "validation": validation,

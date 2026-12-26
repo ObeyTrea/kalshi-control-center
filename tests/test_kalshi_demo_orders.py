@@ -39,7 +39,7 @@ class DemoOrderTests(unittest.TestCase):
         self.assertEqual(body["side"], "bid")
         self.assertEqual(body["price"], "0.2300")
         self.assertEqual(body["time_in_force"], "immediate_or_cancel")
-        self.assertEqual(body["count"], "1")
+        self.assertEqual(body["count"], "1.00")
         self.assertTrue(req.get_header("Kalshi-access-key") == "demo-key")
 
     def test_no_order_converts_to_complementary_yes_ask(self):

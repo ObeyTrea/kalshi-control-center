@@ -65,8 +65,10 @@ class KalshiV2ExecutionTests(unittest.TestCase):
         client.get_order("order-12345678")
         client.cancel_order("order-12345678", "KXBTC15M-TEST")
         self.assertEqual(self.requests[0].method, "GET")
+        self.assertTrue(self.requests[0].full_url.startswith("https://external-api-read.kalshi.com/trade-api/v2/"))
         self.assertTrue(self.requests[0].full_url.endswith("/portfolio/orders/order-12345678"))
         self.assertEqual(self.requests[1].method, "DELETE")
+        self.assertTrue(self.requests[1].full_url.startswith("https://external-api.kalshi.com/trade-api/v2/"))
         self.assertIn("market_ticker=KXBTC15M-TEST", self.requests[1].full_url)
 
     def test_cancel_stays_blocked_when_emergency_stop_is_active(self):

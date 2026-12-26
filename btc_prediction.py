@@ -58,6 +58,15 @@ def fair_yes_probability(spot, target, seconds_left, sigma_per_sqrt_second):
     return max(0.0, min(1.0, 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))))
 
 
+
+def candidate_side_from_edge(edge):
+    """Return a research candidate only when the model clears its edge threshold."""
+    if edge >= 0.03:
+        return "yes"
+    if edge <= -0.03:
+        return "no"
+    return None
+
 def _get_current_market(now=None):
     now = time.time() if now is None else now
     query = urllib.parse.urlencode({
@@ -162,7 +171,7 @@ def run_prediction(brti_client=None):
         "direction": direction,
         # Preserve the side selected by the model as a research label.
         # A neutral signal remains None and is not counted as a candidate trade.
-        "candidate_side": "yes" if edge >= 0.03 else "no" if edge <= -0.03 else None,
+        "candidate_side": candidate_side_from_edge(edge),
         "volatility_usd_per_sqrt_second": round(sigma, 6),
         "features": features,
         "settlement_data_source": "CF_BRTI",

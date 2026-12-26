@@ -107,17 +107,18 @@ def start_demo_readonly_verifier():
         while True:
             try:
                 setup = demo_status()
-                markets = KalshiDemoClient().public_markets()
+                markets = (KalshiDemoClient().public_markets(
+                    limit=100, series_ticker="KXBTC15M"
+                ) if setup.get("authenticated") else [])
                 btc_markets = [
                     market for market in markets
                     if str(market.get("ticker") or "").startswith("KXBTC15M-")
-                    and str(market.get("status") or "").lower() == "open"
                 ]
                 report = {
                     "configured": bool(setup.get("configured")),
-                    "key_source": setup.get("key_source"),
-                    "key_format_valid": bool(setup.get("key_format_valid")),
-                    "authenticated": True,
+                    "authenticated": bool(setup.get("authenticated")),
+                    "key_type": setup.get("key_type"),
+                    "message": str(setup.get("message", ""))[:160],
                     "open_btc15m_markets": len(btc_markets),
                     "sample_market_ticker": btc_markets[0].get("ticker") if btc_markets else None,
                     "orders_submitted": False,

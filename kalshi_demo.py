@@ -169,8 +169,11 @@ class KalshiDemoClient:
             raise ValueError("A valid Demo market ticker is required.")
         return self._request("/markets/" + urllib.parse.quote(ticker, safe=""), authenticated=False)
 
-    def public_markets(self, limit=50):
-        query = urllib.parse.urlencode({"limit": min(max(int(limit), 1), 100), "status": "open"})
+    def public_markets(self, limit=50, series_ticker=None):
+        params = {"limit": min(max(int(limit), 1), 100), "status": "open"}
+        if series_ticker:
+            params["series_ticker"] = str(series_ticker)
+        query = urllib.parse.urlencode(params)
         return self._request("/markets?" + query, authenticated=False).get("markets", [])
 
     def account_snapshot(self):

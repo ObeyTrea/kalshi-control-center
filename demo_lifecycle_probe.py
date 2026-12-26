@@ -185,8 +185,8 @@ def run_demo_lifecycle_probe(database_url=None, connect=None, client=None):
                 """, (PROBE_ID, CLIENT_ORDER_ID, datetime.now(timezone.utc)))
                 row = (None, None, None, None, "starting", Decimal("0"), None)
     ticker, outcome, price_cents, order_id, state, saved_fill_count, saved_remaining = row
-    if state in ("completed", "completed_unfilled_cancelled", "skipped_no_eligible_quote",
-                 "skipped_no_market", "unknown_submission", "failed"):
+    if state in ("completed", "completed_unfilled_cancelled",
+                 "unknown_submission", "failed"):
         return {"status": state.upper(), "order_id": order_id,
                 "orders_submitted": bool(order_id), "execution_allowed": False}
 
@@ -212,8 +212,7 @@ def run_demo_lifecycle_probe(database_url=None, connect=None, client=None):
         else:
             markets = demo.public_markets(limit=100, series_ticker="KXBTC15M")
             markets = [item for item in markets
-                       if str(item.get("ticker") or "").startswith("KXBTC15M-")
-                       and str(item.get("status") or "").lower() == "open"]
+                       if str(item.get("ticker") or "").startswith("KXBTC15M-")]
             if not markets:
                 _save_state(connect, url, None, None, None, None,
                             "skipped_no_market", 0, None, None)
@@ -308,7 +307,6 @@ def start_demo_lifecycle_probe():
                 print("btc_demo_lifecycle_probe", json.dumps(result, default=str), flush=True)
                 if result.get("status") in (
                     "COMPLETED", "COMPLETED_UNFILLED_CANCELLED",
-                    "SKIPPED_NO_ELIGIBLE_QUOTE", "SKIPPED_NO_MARKET",
                     "UNKNOWN_SUBMISSION", "FAILED",
                 ):
                     return

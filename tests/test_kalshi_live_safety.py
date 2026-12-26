@@ -125,7 +125,7 @@ class LiveOrderFailClosedTests(unittest.TestCase):
         self.assertEqual(result["order_id"], "kalshi-1")
         self.assertEqual(self.requests[0].method, "POST")
         self.assertEqual(self.requests[0].full_url, "https://external-api.kalshi.com/trade-api/v2/portfolio/events/orders")
-        self.assertEqual(DailyRiskLedger(self.db).committed_today(), 40)
+        self.assertEqual(DailyRiskLedger(self.db).committed_today(), 46)
 
     def test_timeout_keeps_risk_reserved_and_does_not_retry(self):
         calls = []
@@ -143,7 +143,7 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             with self.assertRaisesRegex(Exception, "outcome is unknown"):
                 self.client(timeout).place_yes_bid("KXBTC15M-TEST", 20)
         self.assertEqual(len(calls), 1)
-        self.assertEqual(DailyRiskLedger(self.db).committed_today(), 20)
+        self.assertEqual(DailyRiskLedger(self.db).committed_today(), 23)
 
 
 if __name__ == "__main__":

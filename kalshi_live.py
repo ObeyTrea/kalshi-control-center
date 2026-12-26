@@ -15,6 +15,7 @@ import sqlite3
 import time
 import uuid
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
+from btc_model import fee_cents as _fee_cents_per_contract
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -141,6 +142,20 @@ class DailyRiskLedger:
         # requires PostgreSQL, where outcomes are persisted by the durable ledger.
         return None
 
+def _risk_cost_breakdown(qty, price_cents, slippage_cents=1):
+    """Conservatively reserve principal, taker fee, and slippage in cents."""
+    principal = int((qty * Decimal(price_cents)).to_integral_value(rounding=ROUND_CEILING))
+    fee_per_contract = _fee_cents_per_contract(price_cents / 100.0)
+    fees = int((qty * Decimal(fee_per_contract)).to_integral_value(rounding=ROUND_CEILING))
+    slippage = int((qty * Decimal(slippage_cents)).to_integral_value(rounding=ROUND_CEILING))
+    return {
+        "principal_cents": principal,
+        "estimated_fee_cents": fees,
+        "estimated_slippage_cents": slippage,
+        "all_in_cents": principal + fees + slippage,
+    }
+
+
 class KalshiLiveOrderClient:
     def __init__(self, environ: dict[str, str] | None = None, opener=None):
         self.env = environ if environ is not None else os.environ
@@ -248,11 +263,11 @@ class KalshiLiveOrderClient:
         qty = _decimal(count, "count")
         if qty <= 0 or qty > 50 or qty != qty.quantize(Decimal("0.01")):
             raise ValueError("count must be greater than 0 and no more than 50, in 0.01 increments.")
-        # Round risk UP to the next cent so fractional-cent quantities cannot
-        # understate the amount reserved in the ledger.
-        cost_cents = int((qty * Decimal(price_cents)).to_integral_value(rounding=ROUND_CEILING))
+        # Reserve principal + taker fee + 1-cent slippage per contract.
+        risk = _risk_cost_breakdown(qty, price_cents)
+        cost_cents = risk["all_in_cents"]
         if cost_cents <= 0 or cost_cents > max_trade:
-            raise RiskLimitError(f"Order cost {cost_cents} cents exceeds the 50-cent per-order cap.")
+            raise RiskLimitError(f"All-in order cost {cost_cents} cents exceeds the 50-cent per-order cap.")
         order_id = client_order_id or str(uuid.uuid4())
         if not re.fullmatch(r"[A-Za-z0-9_\-:+=/]{1,64}", order_id):
             raise ValueError("client_order_id contains unsupported characters or is too long.")
@@ -310,6 +325,9 @@ class KalshiLiveOrderClient:
             "remaining_count": result.get("remaining_count", "unknown"),
             "average_fill_price": result.get("average_fill_price"),
             "average_fee_paid": result.get("average_fee_paid"),
+            "reserved_risk_cents": cost_cents,
+            "estimated_fee_cents": risk["estimated_fee_cents"],
+            "estimated_slippage_cents": risk["estimated_slippage_cents"],
             "accepted": True,
             "note": "Accepted is not the same as filled; reconcile fills and remaining_count.",
         }
@@ -328,9 +346,10 @@ class KalshiLiveOrderClient:
         qty = _decimal(count, "count")
         if qty <= 0 or qty > 50 or qty != qty.quantize(Decimal("0.01")):
             raise ValueError("count must be greater than 0 and no more than 50, in 0.01 increments.")
-        cost_cents = int((qty * Decimal(price_cents)).to_integral_value(rounding=ROUND_CEILING))
+        risk = _risk_cost_breakdown(qty, price_cents)
+        cost_cents = risk["all_in_cents"]
         if cost_cents <= 0 or cost_cents > max_trade:
-            raise RiskLimitError(f"Order cost {cost_cents} cents exceeds the 50-cent per-order cap.")
+            raise RiskLimitError(f"All-in order cost {cost_cents} cents exceeds the 50-cent per-order cap.")
         order_id = client_order_id or str(uuid.uuid4())
         if not re.fullmatch(r"[-A-Za-z0-9_:+=/]{1,64}", order_id):
             raise ValueError("client_order_id contains unsupported characters or is too long.")
@@ -374,6 +393,9 @@ class KalshiLiveOrderClient:
             "outcome": "no",
             "fill_count": result.get("fill_count", "unknown"),
             "remaining_count": result.get("remaining_count", "unknown"),
+            "reserved_risk_cents": cost_cents,
+            "estimated_fee_cents": risk["estimated_fee_cents"],
+            "estimated_slippage_cents": risk["estimated_slippage_cents"],
             "accepted": True,
             "note": "Accepted is not the same as filled; reconcile fills and remaining_count.",
         }

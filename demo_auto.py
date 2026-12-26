@@ -14,9 +14,10 @@ from kalshi_demo import KalshiDemoClient
 from kalshi_live import DailyRiskLedger, RiskLimitError
 from demo_lifecycle import DemoLifecycleStore, reconcile_one
 
-MAX_ORDER_CENTS = 100
+MAX_ORDER_CENTS = 50
 DAILY_CAP_CENTS = 200
 MIN_EDGE = Decimal("0.07")
+SLIPPAGE_CENTS = 1
 TAKER_FEE_RATE = Decimal("0.07")
 
 
@@ -51,31 +52,36 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lif
     # reference and pass the documented chronological holdout gates.
     if result.get("settlement_data_source") != "CF_BRTI":
         return {"status": "skipped", "reason": "Official CF-BRTI settlement data is required; proxy data cannot authorize an order.", "prediction": result, "real_orders_sent": False}
-    if result.get("strategy_validation_status") != "PASS" or result.get("strategy_validation_holdout_markets", 0) < 500:
-        return {"status": "skipped", "reason": "Strategy has not passed the minimum 500-market chronological CF-BRTI holdout validation.", "prediction": result, "real_orders_sent": False}
+    from btc_validation import validation_status
+    validation = validation_status()
+    if validation.get("status") != "PASS" or not all((validation.get("validation_gates") or {}).values()):
+        return {"status": "skipped", "reason": "Strategy has not passed the official fee-aware out-of-sample gates.", "validation": validation, "real_orders_sent": False}
     if result.get("seconds_left", 0) <= 90:
         return {"status": "skipped", "reason": "Too close to contract close; no order sent.", "prediction": result, "real_orders_sent": False}
 
     fair_yes = Decimal(str(result["model_yes_probability"]))
-    yes_bid = Decimal(str(result["yes_bid"]))
     yes_ask = Decimal(str(result["yes_ask"]))
-    no_ask = Decimal("1") - yes_bid
-    yes_edge = fair_yes - yes_ask
-    no_edge = (Decimal("1") - fair_yes) - no_ask
+    no_ask = Decimal(str(result["no_ask"]))
+    yes_price_for_fee = int((yes_ask * 100).to_integral_value(rounding=ROUND_CEILING))
+    no_price_for_fee = int((no_ask * 100).to_integral_value(rounding=ROUND_CEILING))
+    yes_fee_for_edge = estimate_taker_fee_cents(yes_price_for_fee, 1)
+    no_fee_for_edge = estimate_taker_fee_cents(no_price_for_fee, 1)
+    yes_edge = fair_yes - yes_ask - Decimal(yes_fee_for_edge + SLIPPAGE_CENTS) / Decimal("100")
+    no_edge = (Decimal("1") - fair_yes) - no_ask - Decimal(no_fee_for_edge + SLIPPAGE_CENTS) / Decimal("100")
     choices = []
     if yes_edge >= MIN_EDGE:
         choices.append(("yes", yes_ask, yes_edge))
     if no_edge >= MIN_EDGE:
         choices.append(("no", no_ask, no_edge))
     if not choices:
-        return {"status": "no_trade", "reason": "No side has at least a 5-cent estimated edge over its executable ask.", "prediction": result, "real_orders_sent": False}
+        return {"status": "no_trade", "reason": "No side has at least a 7-cent net edge after fees and slippage.", "prediction": result, "real_orders_sent": False}
 
     outcome, ask, edge = max(choices, key=lambda row: row[2])
     price_cents = int((ask * 100).to_integral_value(rounding=ROUND_CEILING))
     fee_cents = estimate_taker_fee_cents(price_cents, 1)
-    reserved_risk_cents = price_cents + fee_cents
+    reserved_risk_cents = price_cents + fee_cents + SLIPPAGE_CENTS
     if not 1 <= price_cents < 100 or reserved_risk_cents > MAX_ORDER_CENTS:
-        return {"status": "skipped", "reason": "Executable price plus estimated taker fee exceeds the $1.00 all-in per-position cap.", "prediction": result, "real_orders_sent": False}
+        return {"status": "skipped", "reason": "Executable price, taker fee, and slippage exceed the $0.50 all-in per-order cap.", "prediction": result, "real_orders_sent": False}
     ticker = str(result["market_ticker"])
     client_order_id = _client_order_id(ticker, str(result["close_time_utc"]))
     api = client or KalshiDemoClient(env)
@@ -112,6 +118,7 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lif
             "price_cents": price_cents,
             "reserved_risk_cents": reserved_risk_cents,
             "estimated_fee_cents": fee_cents,
+            "estimated_slippage_cents": SLIPPAGE_CENTS,
             "estimated_edge": str(edge),
             "order_id": order_id,
             "filled_count": filled,

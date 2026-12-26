@@ -65,6 +65,8 @@ class BtcValidationTests(unittest.TestCase):
         self.assertIn("SELECT DISTINCT ON (market_ticker)", selection_query)
         self.assertIn("generated_at_utc < settlement_time_utc", selection_query)
         self.assertIn("settlement_source = 'KALSHI_OFFICIAL'", selection_query)
+        self.assertIn("yes_ask IS NOT NULL", selection_query)
+        self.assertIn("no_ask IS NOT NULL", selection_query)
         self.assertIn("ORDER BY market_ticker, generated_at_utc DESC", selection_query)
 
 

@@ -1,9 +1,46 @@
+import json
 import unittest
-from cf_brti import BRTIDataError, parse_values
+from urllib.parse import urlsplit, parse_qs
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, NoEncryption
+from cf_brti import BRTIDataError, KalshiBRTIClient, parse_values
 from btc_prediction import brti_features
 
 
 class BRTIFeedTests(unittest.TestCase):
+
+    def test_client_uses_correct_single_trade_api_path(self):
+        now = 1_800_000_000_000
+        private_key = Ed25519PrivateKey.generate()
+        pem = private_key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8,
+                                        NoEncryption()).decode()
+        captured = {}
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self):
+                return json.dumps({"data": {"payload": [
+                    {"value": "100000", "time": now}
+                ]}}).encode()
+
+        def opener(request, timeout):
+            captured["url"] = request.full_url
+            return Response()
+
+        client = KalshiBRTIClient(
+            environ={"KALSHI_API_KEY_ID": "test-key-id",
+                     "KALSHI_PRIVATE_KEY": pem},
+            opener=opener,
+            clock=lambda: now,
+        )
+        ticks = client.latest_values()
+        parsed = urlsplit(captured["url"])
+        self.assertEqual(parsed.path, "/trade-api/v2/cfbenchmarks/values")
+        self.assertEqual(parse_qs(parsed.query),
+                         {"id": ["BRTI"], "maxResolution": ["PER_SECOND"]})
+        self.assertEqual(ticks[-1]["value"], 100000.0)
+
     def test_parse_authenticated_passthrough_envelope_and_order_ticks(self):
         now = 1_800_000_000_000
         payload = {"data": {"payload": [

@@ -75,7 +75,7 @@ def _collect_endpoint(path, database_url, connect):
     stored = 0
     skipped = 0
     while True:
-        params = {"series_ticker": SERIES, "limit": PAGE_SIZE}
+        params = {"series_ticker": SERIES, "limit": PAGE_SIZE, "mve_filter": "exclude"}
         if path == "/markets":
             params["status"] = "settled"
         if cursor:
@@ -93,10 +93,12 @@ def _collect_endpoint(path, database_url, connect):
                     ticker = market.get("ticker")
                     result = str(market.get("result", "")).lower()
                     settled_at = market.get("settlement_ts")
-                    status = str(market.get("status", "")).lower()
+                    # Kalshi's list filter uses "settled", but the response
+                    # lifecycle status can be "determined". The official result
+                    # plus settlement timestamp are the authoritative settled label.
+                    status = str(market.get("status", "")).lower() or "unknown"
                     if (not isinstance(ticker, str) or not ticker.startswith(SERIES + "-")
-                            or status != "settled" or result not in ("yes", "no")
-                            or not settled_at):
+                            or result not in ("yes", "no") or not settled_at):
                         skipped += 1
                         continue
                     raw = json.dumps(market, separators=(",", ":"), allow_nan=False)

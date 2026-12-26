@@ -1,5 +1,5 @@
 import unittest
-from btc_validation import record_observation, validation_status
+from btc_validation import record_observation, validation_status, evaluate_observations
 
 
 class FakeCursor:

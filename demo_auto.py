@@ -63,6 +63,15 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lif
         return {"status": "skipped", "reason": "Executable price plus the conservative 5-cent fee reserve exceeds the 50-cent per-order cap.", "prediction": result, "real_orders_sent": False}
     ticker = str(result["market_ticker"])
     client_order_id = _client_order_id(ticker, str(result["close_time_utc"]))
+    api = client or KalshiDemoClient(env)
+    lifecycle = lifecycle_store or DemoLifecycleStore(database_url)
+    try:
+        # Persist intent before risk reservation and before the network submit.
+        # A crash at any later point is therefore discoverable on restart.
+        lifecycle.record_intent(client_order_id, ticker, outcome)
+    except Exception:
+        return {"status":"blocked", "reason":"Could not persist Demo order intent; no order sent.", "real_orders_sent":False}
+
     ledger = DailyRiskLedger(database_url)
     try:
         ledger.reserve(client_order_id, ticker, reserved_risk_cents, DAILY_CAP_CENTS)
@@ -71,10 +80,7 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lif
     except Exception:
         return {"status": "risk_blocked", "reason": "Risk reservation failed; no Demo order sent.", "prediction": result, "real_orders_sent": False}
 
-    api = client or KalshiDemoClient(env)
-    lifecycle = lifecycle_store or DemoLifecycleStore(database_url)
     try:
-        lifecycle.record_intent(client_order_id, ticker, outcome)
         response = api.create_order(ticker, outcome, price_cents, 1, client_order_id=client_order_id)
         order = response.get("order", response)
         order_id = order.get("order_id")

@@ -63,16 +63,17 @@ class KalshiV2ExecutionTests(unittest.TestCase):
     def test_cancel_and_get_order_use_v2_order_path(self):
         client = self.client({"order":{"order_id":"order-12345678"}})
         client.get_order("order-12345678")
-        client.cancel_order("order-12345678")
+        client.cancel_order("order-12345678", "KXBTC15M-TEST")
         self.assertEqual(self.requests[0].method, "GET")
-        self.assertTrue(self.requests[0].full_url.endswith("/portfolio/events/orders/order-12345678"))
+        self.assertTrue(self.requests[0].full_url.endswith("/portfolio/orders/order-12345678"))
         self.assertEqual(self.requests[1].method, "DELETE")
+        self.assertIn("market_ticker=KXBTC15M-TEST", self.requests[1].full_url)
 
     def test_cancel_stays_blocked_when_emergency_stop_is_active(self):
         self.env["LIVE_EMERGENCY_STOP"] = "ON"
         client = KalshiLiveOrderClient(self.env.copy(), opener=lambda *a, **k: self.fail("network called"))
         with self.assertRaises(LiveTradingDisabled):
-            client.cancel_order("order-12345678")
+            client.cancel_order("order-12345678", "KXBTC15M-TEST")
 
 
 if __name__ == "__main__":

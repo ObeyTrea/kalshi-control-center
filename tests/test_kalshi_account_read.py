@@ -89,6 +89,23 @@ class PrivateAccountReadTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             read_private_account(private_get, page_size=1, max_pages=3)
 
+    def test_accepts_wrapped_data_payloads(self):
+        def private_get(path):
+            if path == "/portfolio/balance":
+                return {"data": {"balance": 123}}
+            if path.startswith("/portfolio/positions?"):
+                return {"data": {"market_positions": [], "cursor": None}}
+            if path.startswith("/portfolio/orders?"):
+                return {"data": {"orders": [{"order_id": "wrapped"}], "cursor": None}}
+            if path.startswith("/portfolio/fills?"):
+                return {"data": {"fills": [], "cursor": None}}
+            raise AssertionError(path)
+
+        result = read_private_account(private_get)
+        self.assertEqual(result["balance"]["data"]["balance"], 123)
+        self.assertEqual(result["orders"][0]["order_id"], "wrapped")
+        self.assertEqual(result["read_summary"]["orders_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

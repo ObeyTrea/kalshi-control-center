@@ -75,7 +75,7 @@ def _collect_endpoint(path, database_url, connect):
     stored = 0
     skipped = 0
     while True:
-        params = {"series_ticker": SERIES, "limit": PAGE_SIZE, "mve_filter": "exclude"}
+        params = {"series_ticker": SERIES, "limit": PAGE_SIZE}
         if path == "/markets":
             params["status"] = "settled"
         if cursor:
@@ -227,7 +227,7 @@ def start_official_settlement_collector():
                 print("btc_official_settlement_import", json.dumps(result, default=str), flush=True)
             except Exception as exc:
                 # Never log connection strings, request URLs, or market payloads.
-                print("btc_official_settlement_import_error", type(exc).__name__, flush=True)
+                print("btc_official_settlement_import_error", type(exc).__name__, getattr(exc, "code", ""), flush=True)
             time.sleep(6 * 60 * 60)
 
     import threading

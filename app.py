@@ -329,6 +329,17 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("kalshi_demo_market_error", type(exc).__name__)
                 return self.json_response(502, {"error": "Kalshi Demo public market feed unavailable"})
+        demo_order_prefix = "/api/demo/orders/"
+        if self.path.startswith(demo_order_prefix) and self.path != "/api/demo/orders":
+            try:
+                order_id = urllib.parse.unquote(self.path[len(demo_order_prefix):].split("?", 1)[0])
+                result = KalshiDemoClient().get_order(order_id)
+                return self.json_response(200, {"environment": "demo", "order": result})
+            except ValueError as exc:
+                return self.json_response(400, {"error": str(exc)})
+            except Exception as exc:
+                print("kalshi_demo_order_read_error", type(exc).__name__)
+                return self.json_response(502, {"error": "Could not read Demo order; verify order ID and Demo authentication."})
         if self.path == "/api/demo/orders":
             try:
                 result = KalshiDemoClient().list_orders()
@@ -415,7 +426,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const cents=n=>(Number(n)/100).toLocaleString(undefined,{style:'currency',currency:'USD'});
 async function loadDemo(){try{const r=await fetch("/api/demo/status");const d=await r.json();$("demoStatus").textContent=d.key_type?"Detected key type: "+d.key_type+" · "+d.message:d.message;if(!d.authenticated){$("demoBalance").textContent="Not connected";$("demoPositions").textContent="—";}else{const b=d.balance||{};const v=b.balance_dollars??(b.balance!=null?(Number(b.balance)/100).toFixed(2):null);$("demoBalance").textContent=v==null?"—":"$"+Number(v).toFixed(2);$("demoPositions").textContent=Array.isArray(d.positions)?d.positions.length:"—";}const mr=await fetch("/api/demo/markets");if(!mr.ok)throw Error();const md=await mr.json();$("demoFeed").textContent="Demo public feed connected · "+md.markets.length+" open Demo markets.";}catch(e){$("demoFeed").textContent="Demo market feed unavailable; check Render logs.";}}
 async function loadDemoOrders(){
- try{const r=await fetch('/api/demo/orders');const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order history unavailable');const orders=d.orders||[];$('demoOrders').innerHTML=orders.map(o=>'<div class="metric"><b>'+esc(o.ticker||'')+'</b><small> '+esc(o.side||o.outcome_side||'')+' · '+esc(o.status||'')+' · filled '+esc(o.fill_count_fp??o.fill_count??'0')+' / remaining '+esc(o.remaining_count_fp??o.remaining_count??'0')+'</small>'+(o.order_id?'<button type="button" data-cancel="'+esc(o.order_id)+'">Cancel Demo order</button>':'')+'</div>').join('')||'No Demo orders returned.';$('demoOrders').querySelectorAll('[data-cancel]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Cancel this Demo order?'))return;const cr=await fetch('/api/demo/orders/'+encodeURIComponent(b.dataset.cancel),{method:'DELETE'});const cd=await cr.json();if(!cr.ok){$('demoOrderMsg').textContent=cd.error||'Cancel failed';return;}$('demoOrderMsg').textContent='Demo cancel request accepted.';await loadDemoOrders();}));}
+ try{const r=await fetch('/api/demo/orders');const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order history unavailable');const orders=d.orders||[];$('demoOrders').innerHTML=orders.map(o=>'<div class="metric"><b>'+esc(o.ticker||'')+'</b><small> '+esc(o.side||o.outcome_side||'')+' · '+esc(o.status||'')+' · filled '+esc(o.fill_count_fp??o.fill_count??'0')+' / remaining '+esc(o.remaining_count_fp??o.remaining_count??'0')+'</small>'+(o.order_id?'<button type="button" data-cancel="'+esc(o.order_id)+'" data-ticker="'+esc(o.ticker||'')+'">Cancel Demo order</button>':'')+'</div>').join('')||'No Demo orders returned.';$('demoOrders').querySelectorAll('[data-cancel]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Cancel this Demo order?'))return;const cr=await fetch('/api/demo/orders/'+encodeURIComponent(b.dataset.cancel)+'?market_ticker='+encodeURIComponent(b.dataset.ticker),{method:'DELETE'});const cd=await cr.json();if(!cr.ok){$('demoOrderMsg').textContent=cd.error||'Cancel failed';return;}$('demoOrderMsg').textContent='Demo cancel request accepted.';await loadDemoOrders();}));}
  catch(e){$('demoOrders').textContent='Demo order history unavailable. Check Demo key permissions.';}
 }
 $('demoOrder').addEventListener('submit',async e=>{e.preventDefault();const msg=$('demoOrderMsg');msg.textContent='Submitting Demo-only order…';try{const r=await fetch('/api/demo/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('demoTicker').value,outcome:$('demoOutcome').value,price_cents:Number($('demoPrice').value),count:1})});const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order rejected');msg.textContent='Demo order request accepted. Review fill and remaining quantity below.';msg.className='status ok';await loadDemoOrders();}catch(err){msg.textContent=err.message;msg.className='status bad';}});
@@ -535,9 +546,11 @@ refresh();setInterval(refresh,60000);
         prefix = "/api/demo/orders/"
         if not self.path.startswith(prefix):
             return self.json_response(404, {"error":"Not found"})
-        order_id = urllib.parse.unquote(self.path[len(prefix):].split("?", 1)[0])
+        parsed = urllib.parse.urlsplit(self.path)
+        order_id = urllib.parse.unquote(parsed.path[len(prefix):])
+        ticker = urllib.parse.parse_qs(parsed.query).get("market_ticker", [""])[0]
         try:
-            result = KalshiDemoClient().cancel_order(order_id)
+            result = KalshiDemoClient().cancel_order(order_id, ticker)
             return self.json_response(200, {"environment":"demo", "real_money":False, "result":result})
         except ValueError as exc:
             return self.json_response(400, {"error":str(exc)})

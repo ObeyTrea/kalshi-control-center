@@ -320,9 +320,26 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("btc_prediction_error", type(exc).__name__, str(exc)[:250])
                 return self.json_response(502, {"error": "BTC prediction data unavailable", "real_orders_sent": False})
+        if self.path == "/api/btc/validation/status":
+            try:
+                from btc_validation import validation_status
+                return self.json_response(200, validation_status())
+            except Exception as exc:
+                print("btc_validation_status_error", type(exc).__name__)
+                return self.json_response(503, {
+                    "status": "VALIDATION_STATUS_UNAVAILABLE",
+                    "execution_allowed": False,
+                })
         if self.path == "/api/btc/independent-prediction":
             try:
-                return self.json_response(200, run_independent_prediction())
+                prediction = run_independent_prediction()
+                try:
+                    from btc_validation import record_observation
+                    prediction["observation_persisted"] = record_observation(prediction)
+                except Exception as persist_exc:
+                    print("btc_observation_persist_error", type(persist_exc).__name__)
+                    prediction["observation_persisted"] = False
+                return self.json_response(200, prediction)
             except (IndependentSignalError, ValueError, KeyError) as exc:
                 return self.json_response(503, {"error": str(exc), "execution_allowed": False, "real_orders_sent": False})
             except Exception as exc:

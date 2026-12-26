@@ -47,7 +47,7 @@ class OfficialSettlementImporterTests(unittest.TestCase):
                     {
                         "ticker": "KXBTC15M-TEST-YES",
                         "event_ticker": "KXBTC15M-TEST",
-                        "status": "settled",
+                        "status": "determined",
                         "result": "yes",
                         "settlement_ts": "2026-12-01T00:15:00Z",
                     },

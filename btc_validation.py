@@ -124,23 +124,20 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
         label = row["outcome"]
         brier_model.append((row["probability"] - label) ** 2)
         brier_market.append((row["midpoint"] - label) ** 2)
-        yes_edge = (row["probability"] - row["yes_ask"]
-                    - _fee_cents(row["yes_ask"]) / 100.0
-                    - slippage_cents / 100.0)
-        no_edge = ((1.0 - row["probability"]) - row["no_ask"]
-                   - _fee_cents(row["no_ask"]) / 100.0
-                   - slippage_cents / 100.0)
+        yes_cost = execution_cost(row["yes_ask"], slippage_cents)
+        no_cost = execution_cost(row["no_ask"], slippage_cents)
+        yes_edge = row["probability"] - yes_cost["all_in_cents"] / 100.0
+        no_edge = (1.0 - row["probability"]) - no_cost["all_in_cents"] / 100.0
         choices = []
-        for side, ask, edge in (("yes", row["yes_ask"], yes_edge),
-                                ("no", row["no_ask"], no_edge)):
-            price_cents = math.ceil(ask * 100.0 - 1e-12)
-            fee_cents = _fee_cents(ask)
-            all_in_cents = price_cents + fee_cents + slippage_cents
+        for side, edge, all_in_cents in (
+            ("yes", yes_edge, yes_cost["all_in_cents"]),
+            ("no", no_edge, no_cost["all_in_cents"]),
+        ):
             if edge >= EDGE_THRESHOLD and all_in_cents <= MAX_ALL_IN_CENTS:
-                choices.append((side, ask, edge, all_in_cents))
+                choices.append((side, edge, all_in_cents))
         if not choices:
             continue
-        side, ask, _edge, all_in_cents = max(choices, key=lambda choice: choice[2])
+        side, _edge, all_in_cents = max(choices, key=lambda choice: choice[1])
         won = (label == 1) if side == "yes" else (label == 0)
         pnl = (100 if won else 0) - all_in_cents
         pnls.append(pnl)

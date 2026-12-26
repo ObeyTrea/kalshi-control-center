@@ -1,6 +1,12 @@
 import unittest
 
-from datetime import datetime, timezone\n\nfrom hourly_observation import (collect_hourly_observation, collect_reference_benchmark,\n                               seconds_until_next_collection)
+from datetime import datetime, timezone
+
+from hourly_observation import (
+    collect_hourly_observation,
+    collect_reference_benchmark,
+    seconds_until_next_collection,
+)
 from btc_prediction import PredictionDataError
 
 

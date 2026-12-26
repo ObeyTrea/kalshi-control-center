@@ -55,6 +55,15 @@ class BtcValidationTests(unittest.TestCase):
         self.assertIsNone(status["fee_and_slippage_adjusted_pnl"])
         self.assertFalse(status["execution_allowed"])
 
+    def test_qualifying_trade_count_is_scoped_to_chronological_holdout(self):
+        validation_status("postgresql://test", self.connector)
+        trade_query = self.connection.cur.calls[2][0]
+        self.assertIn("WITH market_labels AS", trade_query)
+        self.assertIn("rn > market_count * 0.70", trade_query)
+        self.assertIn("yes_ask > 0 AND yes_ask < 1", trade_query)
+        self.assertIn("no_ask > 0 AND no_ask < 1", trade_query)
+        self.assertIn("settlement_source = 'KALSHI_OFFICIAL'", trade_query)
+
 
 if __name__ == "__main__":
     unittest.main()

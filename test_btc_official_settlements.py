@@ -119,6 +119,66 @@ class OfficialSettlementImporterTests(unittest.TestCase):
         self.assertIn("observation.market_ticker = settlement.market_ticker", update)
         self.assertIn("KALSHI_OFFICIAL", update)
 
+    def test_skips_historical_archive_after_500_and_still_backfills(self):
+        from datetime import datetime, timezone
+
+        class ImportCursor:
+            def __init__(self):
+                self.sql = ""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def execute(self, sql, params=None):
+                self.sql = sql
+
+            def fetchone(self):
+                if "pg_try_advisory_lock" in self.sql:
+                    return (True,)
+                if "SELECT COUNT(*) FROM btc_official_market_settlements" in self.sql:
+                    return (35638,)
+                if "COUNT(*), MIN(settlement_ts)" in self.sql:
+                    stamp = datetime(2026, 12, 26, tzinfo=timezone.utc)
+                    return (35638, stamp, stamp, 17695, 17943)
+                return (True,)
+
+        class ImportConnection:
+            def __init__(self):
+                self.cur = ImportCursor()
+
+            def cursor(self):
+                return self.cur
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def close(self):
+                pass
+
+        with patch.object(importer, "_collect_endpoint", return_value={
+            "pages": 1, "upserted": 0, "skipped": 0
+        }) as collect, patch.object(importer, "_backfill_observations", return_value={
+            "updated_observations": 4,
+            "validation": {"status": "NOT_VALIDATED"}
+        }) as backfill:
+            result = importer.import_official_settlements(
+                database_url="postgres://test", connect=lambda _url: ImportConnection()
+            )
+
+        collect.assert_called_once()
+        self.assertEqual(collect.call_args.args[0], "/markets")
+        backfill.assert_called_once()
+        self.assertEqual(result["official_settlements"], 35638)
+        self.assertEqual(result["observation_backfill"]["updated_observations"], 4)
+        self.assertEqual(result["historical_endpoint"]["status"],
+                         "SKIPPED_ARCHIVE_ALREADY_POPULATED")
+
     def test_repeated_pagination_cursor_fails_closed(self):
         def connect(_url):
             return FakeConnection()

@@ -155,7 +155,7 @@ def market_payload(markets):
     return result
 
 def durable_ledger_status():
-    """Read-only connectivity check for the managed PostgreSQL risk ledger."""
+    """Read-only connectivity check for the configured durable PostgreSQL risk ledger."""
     from kalshi_live import DailyRiskLedger
     database_url = os.environ.get("LIVE_RISK_DB", "").strip()
     if not database_url.startswith(("postgres://", "postgresql://")):
@@ -187,6 +187,16 @@ def production_readiness_snapshot():
         and os.environ.get("LIVE_DAILY_RISK_CAP_CENTS") == "200"
     )
     emergency_stop_active = os.environ.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() != "OFF"
+    try:
+        from btc_validation import validation_status
+        strategy_validation = validation_status()
+    except Exception as exc:
+        print("live_readiness_strategy_validation_error", type(exc).__name__)
+        strategy_validation = {"status": "UNAVAILABLE", "validation_gates": {}}
+    strategy_validated = (
+        strategy_validation.get("status") == "PASS"
+        and all(strategy_validation.get("validation_gates", {}).values())
+    )
     checks = {
         "production_environment": production_mode,
         "production_key_format_valid": bool(key_setup.get("ready_to_test")),
@@ -197,7 +207,7 @@ def production_readiness_snapshot():
         "live_switch_disabled": os.environ.get("LIVE_TRADING_ENABLED") != "1",
         # These remain false until a complete, tested order/reconciliation release exists.
         "complete_yes_no_order_lifecycle": False,
-        "strategy_validated_out_of_sample": False,
+        "strategy_validated_out_of_sample": strategy_validated,
     }
     blocker_messages = {
         "production_environment": "Kalshi Production environment is not selected.",
@@ -224,7 +234,7 @@ def production_readiness_snapshot():
         "checks": checks,
         "blockers": blockers,
         "account_message": account.get("message", "Production account status unavailable."),
-        "ledger_configured": bool(ledger.get("configured")),
+        "ledger_configured": bool(ledger.get("configured")),\n        "strategy_validation": strategy_validation,
     }
 
 

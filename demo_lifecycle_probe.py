@@ -319,7 +319,13 @@ def start_demo_lifecycle_probe():
                 ):
                     return
             except Exception as exc:
-                print("btc_demo_lifecycle_probe_error", type(exc).__name__, flush=True)
+                message = str(exc)[:200]
+                for secret_name in ("KALSHI_DEMO_API_KEY_ID", "KALSHI_DEMO_PRIVATE_KEY"):
+                    secret_value = os.environ.get(secret_name, "")
+                    if secret_value:
+                        message = message.replace(secret_value, "[REDACTED]")
+                print("btc_demo_lifecycle_probe_error",
+                      type(exc).__name__, message, flush=True)
             time.sleep(60)
 
     import threading

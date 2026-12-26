@@ -5,9 +5,11 @@ import json
 import math
 import os
 
-from btc_model import execution_cost
+from btc_model import execution_cost, fee_cents as _fee_cents
 
 
+# Kept as a compatibility constant for existing validation/report consumers.
+FEE_RATE = 0.07
 EDGE_THRESHOLD = 0.07
 DEFAULT_SLIPPAGE_CENTS = 1
 MAX_ALL_IN_CENTS = 50

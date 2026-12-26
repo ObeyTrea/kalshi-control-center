@@ -101,6 +101,35 @@ def private_account_snapshot():
         print("kalshi_auth_error", type(exc).__name__)
         return {"configured": True, "authenticated": False, "setup": status, "message": "Read-only account check failed. Check the service logs for the error type; key contents are never logged."}
 
+def start_production_readonly_verifier():
+    """Verify the configured Production key with read-only account calls only."""
+    def worker():
+        while True:
+            try:
+                snapshot = private_account_snapshot()
+                setup = snapshot.get("setup", {})
+                report = {
+                    "environment": os.environ.get("KALSHI_ENV", "unset"),
+                    "configured": bool(snapshot.get("configured")),
+                    "authenticated": bool(snapshot.get("authenticated")),
+                    "key_source": setup.get("key_source"),
+                    "key_format_valid": bool(setup.get("key_format_valid")),
+                    "position_count": len(snapshot.get("positions", [])),
+                    "message": str(snapshot.get("message", ""))[:160],
+                    "orders_submitted": False,
+                    "execution_allowed": False,
+                }
+                print("kalshi_production_readonly_verification",
+                      json.dumps(report), flush=True)
+            except Exception as exc:
+                print("kalshi_production_readonly_verification_error",
+                      type(exc).__name__, flush=True)
+            time.sleep(6 * 60 * 60)
+
+    threading.Thread(target=worker, name="kalshi-production-readonly-verifier",
+                     daemon=True).start()
+
+
 def get_open_markets():
     query = urllib.parse.urlencode({"limit": 100, "status": "open"})
     req = urllib.request.Request(
@@ -737,6 +766,7 @@ def start_demo_hourly_scheduler():
 
 
 if __name__ == "__main__":
+    start_production_readonly_verifier()
     start_official_settlement_collector()
     start_hourly_observation_collector()
     start_demo_reconciliation_worker()

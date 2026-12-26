@@ -79,7 +79,8 @@ class DemoAutoTests(unittest.TestCase):
         self.assertEqual(result["environment"], "demo")
         self.assertFalse(result["real_orders_sent"])
         self.assertEqual(self.client.calls[0][0], ("KXBTC15M-TEST", "yes", 42, 1))
-        self.assertLessEqual(result["price_cents"], 50)
+        self.assertLessEqual(result["reserved_risk_cents"], 100)
+        self.assertEqual(result["estimated_fee_cents"], 2)
 
     def test_disabled_by_default(self):
         env = dict(self.env)

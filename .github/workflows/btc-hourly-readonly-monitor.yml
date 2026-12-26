@@ -1,6 +1,12 @@
 name: Hourly BTC 15m Read-Only Monitor
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "btc_prediction.py"
+      - "requirements.txt"
+      - ".github/workflows/btc-hourly-readonly-monitor.yml"
   schedule:
     - cron: "0 * * * *"
   workflow_dispatch:

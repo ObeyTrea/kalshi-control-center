@@ -8,6 +8,12 @@ class FakeCursor:
     def __init__(self):
         self.statements = []
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
     def execute(self, sql, params=None):
         self.statements.append((sql, params))
 

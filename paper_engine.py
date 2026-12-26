@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import time
+import psycopg
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -18,8 +19,10 @@ class PaperOrder:
     quantity: int = 1
 
 class PaperEngine:
-    def __init__(self, db_path=DB_PATH):
+    def __init__(self, db_path=DB_PATH, database_url=None):
         self.db_path = db_path
+        self.database_url = (database_url or os.environ.get("LIVE_RISK_DB", "")).strip()
+        self.source_store = os.environ.get("PAPER_SOURCE_ID", "kalshi-demo-monitor")
         with self._db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS trades (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -32,6 +35,62 @@ class PaperEngine:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(trades)")}
             if "settled_at" not in columns:
                 db.execute("ALTER TABLE trades ADD COLUMN settled_at INTEGER")
+        if self.database_url:
+            self._ensure_neon_ledger()
+            self.sync_to_neon()
+
+
+    def _neon_connect(self):
+        if not self.database_url.startswith(("postgres://", "postgresql://")):
+            raise RuntimeError("LIVE_RISK_DB must be a PostgreSQL URL for durable paper storage")
+        return psycopg.connect(self.database_url)
+
+    def _ensure_neon_ledger(self):
+        with self._neon_connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_trade_ledger (
+                source_store TEXT NOT NULL,
+                local_trade_id BIGINT NOT NULL,
+                ticker TEXT NOT NULL,
+                side TEXT NOT NULL,
+                price_cents INTEGER NOT NULL,
+                quantity INTEGER NOT NULL,
+                cost_cents INTEGER NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL,
+                settled BOOLEAN NOT NULL DEFAULT FALSE,
+                pnl_cents INTEGER NOT NULL DEFAULT 0,
+                settled_at TIMESTAMPTZ,
+                mirrored_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (source_store, local_trade_id)
+            )""")
+
+    def _mirror_trade(self, row):
+        created = datetime.fromtimestamp(row["created_at"], timezone.utc)
+        settled_at = (datetime.fromtimestamp(row["settled_at"], timezone.utc)
+                      if row["settled_at"] else None)
+        with self._neon_connect() as db:
+            db.execute("""INSERT INTO paper_trade_ledger
+                (source_store, local_trade_id, ticker, side, price_cents,
+                 quantity, cost_cents, created_at, settled, pnl_cents, settled_at, mirrored_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
+                ON CONFLICT (source_store, local_trade_id) DO UPDATE SET
+                 ticker=EXCLUDED.ticker, side=EXCLUDED.side,
+                 price_cents=EXCLUDED.price_cents, quantity=EXCLUDED.quantity,
+                 cost_cents=EXCLUDED.cost_cents, created_at=EXCLUDED.created_at,
+                 settled=EXCLUDED.settled, pnl_cents=EXCLUDED.pnl_cents,
+                 settled_at=EXCLUDED.settled_at, mirrored_at=NOW()""",
+                (self.source_store, row["id"], row["ticker"], row["side"],
+                 row["price_cents"], row["quantity"], row["cost_cents"],
+                 created, bool(row["settled"]), row["pnl_cents"], settled_at))
+
+    def sync_to_neon(self):
+        """Idempotently migrate every genuine local SQLite paper trade into Neon."""
+        if not self.database_url:
+            return {"status": "local_only", "synced": 0}
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM trades ORDER BY id").fetchall()
+        for row in rows:
+            self._mirror_trade(row)
+        return {"status": "synced", "synced": len(rows)}
 
     def _db(self):
         db = sqlite3.connect(self.db_path, timeout=10)
@@ -83,6 +142,13 @@ class PaperEngine:
                 (ticker, order.side, order.price_cents, order.quantity, cost, now)
             )
             trade_id = cur.lastrowid
+            if self.database_url:
+                row = db.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
+                try:
+                    self._mirror_trade(row)
+                except Exception:
+                    db.execute("DELETE FROM trades WHERE id=?", (trade_id,))
+                    raise
         return {"status":"paper_filled","id":trade_id,"ticker":ticker,"side":order.side,
                 "quantity":order.quantity,"price_cents":order.price_cents,
                 "cost_cents":cost,"real_order_sent":False}
@@ -101,6 +167,13 @@ class PaperEngine:
             won = row["side"] == outcome
             pnl = (100 - row["price_cents"]) * row["quantity"] if won else -row["price_cents"] * row["quantity"]
             db.execute("UPDATE trades SET settled=1,pnl_cents=?,settled_at=? WHERE id=?", (pnl,now,row["id"]))
+            if self.database_url:
+                updated = db.execute("SELECT * FROM trades WHERE id=?", (row["id"],)).fetchone()
+                try:
+                    self._mirror_trade(updated)
+                except Exception:
+                    db.execute("UPDATE trades SET settled=0,pnl_cents=0,settled_at=NULL WHERE id=?", (row["id"],))
+                    raise
         return {"ticker":ticker,"pnl_cents":pnl,"settled":True,"real_order_sent":False}
 
     def status(self):

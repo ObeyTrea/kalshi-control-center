@@ -34,6 +34,13 @@ class BTCModelTests(unittest.TestCase):
     def test_fee_is_rounded_up(self):
         self.assertEqual(fee_cents(.42), 2)
 
+    def test_execution_cost_uses_rounded_up_executable_price_for_fee(self):
+        cost = execution_cost(0.401, slippage_cents=1)
+        self.assertEqual(cost, {
+            "price_cents": 41, "fee_cents": 2,
+            "slippage_cents": 1, "all_in_cents": 44,
+        })
+
     def test_validation_is_chronological_and_never_live_eligible(self):
         result = validate(synthetic_rows())
         self.assertEqual(result["test_markets"], 210)

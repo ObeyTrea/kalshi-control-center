@@ -9,6 +9,7 @@ import os
 FEE_RATE = 0.07
 EDGE_THRESHOLD = 0.07
 DEFAULT_SLIPPAGE_CENTS = 1
+MAX_ALL_IN_CENTS = 50
 
 
 def _database_url(environ=None):
@@ -128,15 +129,18 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
                    - _fee_cents(row["no_ask"]) / 100.0
                    - slippage_cents / 100.0)
         choices = []
-        if yes_edge >= EDGE_THRESHOLD:
-            choices.append(("yes", row["yes_ask"], yes_edge))
-        if no_edge >= EDGE_THRESHOLD:
-            choices.append(("no", row["no_ask"], no_edge))
+        for side, ask, edge in (("yes", row["yes_ask"], yes_edge),
+                                ("no", row["no_ask"], no_edge)):
+            price_cents = math.ceil(ask * 100.0 - 1e-12)
+            fee_cents = _fee_cents(ask)
+            all_in_cents = price_cents + fee_cents + slippage_cents
+            if edge >= EDGE_THRESHOLD and all_in_cents <= MAX_ALL_IN_CENTS:
+                choices.append((side, ask, edge, all_in_cents))
         if not choices:
             continue
-        side, ask, _edge = max(choices, key=lambda choice: choice[2])
+        side, ask, _edge, all_in_cents = max(choices, key=lambda choice: choice[2])
         won = (label == 1) if side == "yes" else (label == 0)
-        pnl = (100 if won else 0) - round(ask * 100) - _fee_cents(ask) - slippage_cents
+        pnl = (100 if won else 0) - all_in_cents
         pnls.append(pnl)
         wins += int(won)
 
@@ -163,6 +167,7 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
         "model_brier_score": model_score,
         "market_midpoint_baseline_brier_score": market_score,
         "assumed_slippage_cents_per_contract": slippage_cents,
+        "max_all_in_cost_cents_per_contract": MAX_ALL_IN_CENTS,
         "validation_gates": gates,
         "execution_allowed": False,
     }

@@ -17,5 +17,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Generate independent BTC signal (read-only)
-        run: python independent_btc.py
+      - name: Collect and verify hourly observation
+        env:
+          BOT_BASE_URL: https://kalshi-demo-monitor.onrender.com
+          BOT_APP_USERNAME: ${{ secrets.BOT_APP_USERNAME }}
+          BOT_APP_PASSWORD: ${{ secrets.BOT_APP_PASSWORD }}
+        run: python scripts/collect_hourly_btc.py

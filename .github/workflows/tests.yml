@@ -24,7 +24,7 @@ jobs:
           python -m pip install --upgrade pip-audit
           pip-audit --strict -r requirements.txt
       - name: Compile every application and test module
-        run: python -m py_compile app.py paper_engine.py kalshi_live.py kalshi_demo.py btc_model.py cf_brti.py independent_btc.py test_*.py tests/*.py
+        run: python -m py_compile app.py paper_engine.py kalshi_live.py kalshi_demo.py btc_model.py cf_brti.py independent_btc.py test_*.py tests/*.py scripts/*.py
       - name: Run complete unit test suite
         run: python -m unittest discover -v
       - name: Run offline BTC prediction model smoke test

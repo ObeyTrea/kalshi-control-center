@@ -33,7 +33,22 @@ def collect_hourly_observation(prediction_fn=None, record_fn=None):
     try:
         saved = bool(persist(prediction))
     except Exception as exc:
+        # PostgreSQL exposes safe diagnostic metadata without exposing SQL values,
+        # connection strings, or credentials. Preserve it so production failures
+        # can be repaired from evidence rather than guessing at the constraint.
+        diagnostic = {}
+        sqlstate = getattr(exc, "sqlstate", None) or getattr(exc, "pgcode", None)
+        diag = getattr(exc, "diag", None)
+        constraint = getattr(diag, "constraint_name", None) if diag else None
+        table = getattr(diag, "table_name", None) if diag else None
+        if sqlstate:
+            diagnostic["sqlstate"] = str(sqlstate)
+        if constraint:
+            diagnostic["constraint"] = str(constraint)[:120]
+        if table:
+            diagnostic["table"] = str(table)[:120]
         return {"status": "PERSISTENCE_ERROR", "error_type": type(exc).__name__,
+                **diagnostic,
                 "market_ticker": prediction.get("market_ticker"),
                 "execution_allowed": False, "real_orders_sent": False}
     return {

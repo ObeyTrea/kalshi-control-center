@@ -1,7 +1,7 @@
 name: Python checks
 on:
   push:
-    branches: [main]
+    branches: [main, feature/demo-order-workflow, feature/durable-free-ledger]
   pull_request:
     branches: [main]
 jobs:
@@ -23,5 +23,5 @@ jobs:
         run: python -m py_compile app.py paper_engine.py kalshi_live.py kalshi_demo.py test_*.py
       - name: Run complete unit test suite
         run: python -m unittest discover -v
-      - name: Run live read-only BTC prediction smoke test
-        run: python btc_prediction.py
+      - name: Run offline BTC prediction model smoke test
+        run: python -c "from btc_prediction import fair_yes_probability; p=fair_yes_probability(101, 100, 300, 0.1); assert 0.0 <= p <= 1.0; print('BTC prediction model smoke test passed')"

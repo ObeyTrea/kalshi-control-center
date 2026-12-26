@@ -3,12 +3,12 @@ import os
 import tempfile
 import unittest
 from contextlib import contextmanager
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
-from kalshi_live import KalshiLiveOrderClient
+from kalshi_live import KalshiLiveOrderClient, DailyRiskLedger
 
 
 class Response:
@@ -34,15 +34,17 @@ class V2OrderContractTests(unittest.TestCase):
             serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption(),
         ).decode()
+        self.db = os.path.join(self.tmp.name, "risk.sqlite3")
         self.env = {
             "LIVE_TRADING_ENABLED": "1",
+            "LIVE_EMERGENCY_STOP": "OFF",
             "KALSHI_ENV": "production",
             "LIVE_RISK_ACK": "I_ACCEPT_LIVE_RISK_LIMITS",
             "KALSHI_API_KEY_ID": "unit-test-key",
             "KALSHI_PRIVATE_KEY": pem,
             "LIVE_MAX_TRADE_CENTS": "50",
             "LIVE_DAILY_RISK_CAP_CENTS": "200",
-            "LIVE_RISK_DB": os.path.join(self.tmp.name, "risk.sqlite3"),
+            "LIVE_RISK_DB": "postgresql://unit:test@localhost/kalshi_test",
         }
         self.response = Response({
             "order_id": "mock-order",
@@ -52,6 +54,15 @@ class V2OrderContractTests(unittest.TestCase):
             "ts_ms": 1,
         })
         self.opener = Mock(return_value=self.response)
+        original_ledger = DailyRiskLedger
+        db_path = self.db
+        class TestLedger:
+            def __init__(self, _url): self.inner = original_ledger(db_path)
+            def reserve(self, *args): return self.inner.reserve(*args)
+            def committed_today(self): return self.inner.committed_today()
+        self.ledger_patch = patch("kalshi_live.DailyRiskLedger", TestLedger)
+        self.ledger_patch.start()
+        self.addCleanup(self.ledger_patch.stop)
         self.client = KalshiLiveOrderClient(environ=self.env, opener=self.opener)
 
     def tearDown(self):

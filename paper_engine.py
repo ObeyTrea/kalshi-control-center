@@ -26,8 +26,12 @@ class PaperEngine:
                 ticker TEXT NOT NULL, side TEXT NOT NULL,
                 price_cents INTEGER NOT NULL, quantity INTEGER NOT NULL,
                 cost_cents INTEGER NOT NULL, created_at INTEGER NOT NULL,
-                settled INTEGER NOT NULL DEFAULT 0, pnl_cents INTEGER NOT NULL DEFAULT 0
+                settled INTEGER NOT NULL DEFAULT 0, pnl_cents INTEGER NOT NULL DEFAULT 0,
+                settled_at INTEGER
             )""")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(trades)")}
+            if "settled_at" not in columns:
+                db.execute("ALTER TABLE trades ADD COLUMN settled_at INTEGER")
 
     def _db(self):
         db = sqlite3.connect(self.db_path, timeout=10)
@@ -36,6 +40,18 @@ class PaperEngine:
 
     def _today_start(self, now):
         return now - (now % 86400)
+
+    def _daily_totals(self, db, start):
+        # Open exposure carries across midnight; realized P/L belongs to the
+        # day it was settled, not the day the position was opened.
+        return db.execute(
+            """SELECT
+                 COALESCE((SELECT SUM(pnl_cents) FROM trades
+                           WHERE settled=1 AND COALESCE(settled_at,created_at) >= ?),0) AS realized,
+                 COALESCE((SELECT SUM(cost_cents) FROM trades
+                           WHERE settled=0),0) AS open_risk""",
+            (start,)
+        ).fetchone()
 
     def place(self, order: PaperOrder):
         if not isinstance(order.ticker, str) or not order.ticker.strip() or len(order.ticker) > 100:
@@ -58,11 +74,7 @@ class PaperEngine:
             ).fetchone()
             if existing:
                 raise ValueError("An unsettled paper position already exists for this ticker")
-            daily = db.execute(
-                """SELECT COALESCE(SUM(CASE WHEN settled=1 THEN pnl_cents ELSE 0 END),0) AS realized,
-                          COALESCE(SUM(CASE WHEN settled=0 THEN cost_cents ELSE 0 END),0) AS open_risk
-                   FROM trades WHERE created_at >= ?""", (today_start,)
-            ).fetchone()
+            daily = self._daily_totals(db, today_start)
             worst_case_after = int(daily["realized"]) - int(daily["open_risk"]) - cost
             if worst_case_after < -MAX_DAILY_LOSS_CENTS:
                 raise ValueError("Trade blocked: it could put today's paper loss beyond the $2.00 daily cap")
@@ -78,6 +90,7 @@ class PaperEngine:
     def settle(self, ticker, outcome):
         if outcome not in ("yes", "no"):
             raise ValueError("Outcome must be yes or no")
+        now = int(time.time())
         with self._db() as db:
             row = db.execute(
                 "SELECT id,side,price_cents,quantity FROM trades WHERE ticker=? AND settled=0 ORDER BY id LIMIT 1",
@@ -87,7 +100,7 @@ class PaperEngine:
                 raise ValueError("No unsettled paper position found")
             won = row["side"] == outcome
             pnl = (100 - row["price_cents"]) * row["quantity"] if won else -row["price_cents"] * row["quantity"]
-            db.execute("UPDATE trades SET settled=1,pnl_cents=? WHERE id=?", (pnl,row["id"]))
+            db.execute("UPDATE trades SET settled=1,pnl_cents=?,settled_at=? WHERE id=?", (pnl,now,row["id"]))
         return {"ticker":ticker,"pnl_cents":pnl,"settled":True,"real_order_sent":False}
 
     def status(self):
@@ -97,11 +110,7 @@ class PaperEngine:
             total = db.execute("SELECT COUNT(*) AS n FROM trades").fetchone()["n"]
             opened = db.execute("SELECT COUNT(*) AS n FROM trades WHERE settled=0").fetchone()["n"]
             all_pnl = db.execute("SELECT COALESCE(SUM(pnl_cents),0) AS n FROM trades WHERE settled=1").fetchone()["n"]
-            daily = db.execute(
-                """SELECT COALESCE(SUM(CASE WHEN settled=1 THEN pnl_cents ELSE 0 END),0) AS realized,
-                          COALESCE(SUM(CASE WHEN settled=0 THEN cost_cents ELSE 0 END),0) AS open_risk
-                   FROM trades WHERE created_at >= ?""", (start,)
-            ).fetchone()
+            daily = self._daily_totals(db, start)
             history = db.execute(
                 "SELECT id,ticker,side,price_cents,quantity,cost_cents,created_at,settled,pnl_cents FROM trades ORDER BY id DESC LIMIT 50"
             ).fetchall()

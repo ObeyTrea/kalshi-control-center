@@ -55,15 +55,17 @@ def _decimal(value: Any, field: str) -> Decimal:
 
 
 class DailyRiskLedger:
-    """Conservative daily committed-cost ledger; a dollar at risk counts as risk.
-
-    Keep LIVE_RISK_DB on a persistent disk (for Render, e.g. /var/data/live-risk.db).
-    The ledger intentionally fails closed if its database cannot be read/written.
-    """
+    """SQLite for local tests; PostgreSQL for durable live risk state."""
 
     def __init__(self, path: str):
         if not path:
             raise ValueError("LIVE_RISK_DB must point to persistent storage")
+        self._postgres = None
+        if path.startswith(("postgres://", "postgresql://")):
+            from durable_risk_ledger import PostgresDailyRiskLedger
+            self._postgres = PostgresDailyRiskLedger(path)
+            self.path = None
+            return
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
@@ -81,6 +83,8 @@ class DailyRiskLedger:
         return sqlite3.connect(str(self.path), timeout=10)
 
     def committed_today(self) -> int:
+        if self._postgres is not None:
+            return self._postgres.committed_today()
         day = time.strftime("%Y-%m-%d", time.gmtime())
         with self._connect() as db:
             row = db.execute(
@@ -90,6 +94,8 @@ class DailyRiskLedger:
         return int(row[0])
 
     def reserve(self, client_order_id: str, ticker: str, cents: int, daily_cap: int) -> None:
+        if self._postgres is not None:
+            return self._postgres.reserve(client_order_id, ticker, cents, daily_cap)
         day = time.strftime("%Y-%m-%d", time.gmtime())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -117,6 +123,17 @@ class DailyRiskLedger:
                 (day, client_order_id, ticker, cents, int(time.time())),
             )
 
+    def mark_outcome(self, client_order_id: str, state: str, exchange_order_id: str | None = None,
+                     filled_count: str = "0", remaining_count: str | None = None,
+                     response_json: dict | None = None) -> None:
+        if self._postgres is not None:
+            return self._postgres.mark_outcome(
+                client_order_id, state, exchange_order_id, filled_count,
+                remaining_count, response_json
+            )
+        # SQLite is only used by unit tests/local paper diagnostics. Production
+        # requires PostgreSQL, where outcomes are persisted by the durable ledger.
+        return None
 
 class KalshiLiveOrderClient:
     def __init__(self, environ: dict[str, str] | None = None, opener=None):
@@ -130,6 +147,10 @@ class KalshiLiveOrderClient:
             raise LiveTradingDisabled("KALSHI_ENV must be production for live orders.")
         if self.env.get("LIVE_RISK_ACK") != "I_ACCEPT_LIVE_RISK_LIMITS":
             raise LiveTradingDisabled("Explicit live-risk acknowledgement is missing.")
+        # Independent kill switch: live execution stays blocked unless an operator
+        # explicitly sets this to OFF after verifying all safety prerequisites.
+        if self.env.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() != "OFF":
+            raise LiveTradingDisabled("Emergency stop is active; live order placement is blocked.")
         key_id = self.env.get("KALSHI_API_KEY_ID", "").strip()
         # Match the dashboard's secure Render Secret File configuration.
         # Never log or return PEM contents.
@@ -152,8 +173,10 @@ class KalshiLiveOrderClient:
         if max_trade != MAX_ORDER_CENTS or daily_cap != MAX_DAILY_RISK_CENTS:
             raise LiveTradingDisabled("Live risk limits must be exactly 50 cents per order and 200 cents daily.")
         db_path = self.env.get("LIVE_RISK_DB", "").strip()
-        if not db_path:
-            raise LiveTradingDisabled("Persistent LIVE_RISK_DB is required before live orders.")
+        if not db_path.startswith(("postgres://", "postgresql://")):
+            raise LiveTradingDisabled(
+                "A managed PostgreSQL LIVE_RISK_DB URL is required; local Render filesystem storage is not durable."
+            )
         return key_id, private_pem, db_path, max_trade, daily_cap
 
     @staticmethod
@@ -229,7 +252,8 @@ class KalshiLiveOrderClient:
             raise ValueError("client_order_id contains unsupported characters or is too long.")
 
         # Reserve before sending. A timeout remains reserved until manually reconciled.
-        DailyRiskLedger(db_path).reserve(order_id, ticker, cost_cents, daily_cap)
+        ledger = DailyRiskLedger(db_path)
+        ledger.reserve(order_id, ticker, cost_cents, daily_cap)
         body = {
             "ticker": ticker,
             "client_order_id": order_id,
@@ -242,9 +266,37 @@ class KalshiLiveOrderClient:
             "cancel_order_on_pause": True,
             "reduce_only": False,
         }
-        result = self._request("POST", ORDER_PATH, body)
+        try:
+            result = self._request("POST", ORDER_PATH, body)
+        except Exception as exc:
+            # Persist an explicit unknown outcome when possible. The reservation
+            # remains charged even if this update fails, so no automatic retry occurs.
+            try:
+                mark_outcome = getattr(ledger, "mark_outcome", None)
+                if mark_outcome:
+                    mark_outcome(order_id, "unknown", response_json={"error_type": type(exc).__name__})
+            except Exception:
+                pass
+            raise
         if not result.get("order_id"):
+            try:
+                mark_outcome = getattr(ledger, "mark_outcome", None)
+                if mark_outcome:
+                    mark_outcome(order_id, "unknown", response_json={"response": result})
+            except Exception:
+                pass
             raise KalshiAPIError("Kalshi did not return an order_id; reconcile account orders.")
+        # HTTP success is acceptance only; persist the exchange ID and fill state.
+        # A failure to persist this update is surfaced, while the original risk
+        # reservation remains in place for manual recovery.
+        mark_outcome = getattr(ledger, "mark_outcome", None)
+        if mark_outcome:
+            mark_outcome(
+                order_id, "accepted", exchange_order_id=str(result["order_id"]),
+                filled_count=str(result.get("fill_count", "0")),
+                remaining_count=str(result.get("remaining_count", "")) or None,
+                response_json=result,
+            )
         return {
             "order_id": result["order_id"],
             "client_order_id": result.get("client_order_id", order_id),

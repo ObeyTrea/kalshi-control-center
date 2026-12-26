@@ -1,2 +1,4 @@
-# No third-party dependencies; Python standard library only.
+# Runtime dependencies
+
 cryptography>=44.0.0
+psycopg[binary]>=3.2,<4

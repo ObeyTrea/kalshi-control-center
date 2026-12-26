@@ -147,6 +147,22 @@ def market_payload(markets):
         })
     return result
 
+def durable_ledger_status():
+    """Read-only connectivity check for the managed PostgreSQL risk ledger."""
+    from kalshi_live import DailyRiskLedger
+    database_url = os.environ.get("LIVE_RISK_DB", "").strip()
+    if not database_url.startswith(("postgres://", "postgresql://")):
+        return {"connected": False, "configured": False, "live_trading_enabled": False}
+    ledger = DailyRiskLedger(database_url)
+    committed = ledger.committed_today()
+    return {
+        "connected": True,
+        "configured": True,
+        "committed_risk_today_cents": committed,
+        "live_trading_enabled": False,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, content, kind="text/html; charset=utf-8"):
         body = content.encode("utf-8") if isinstance(content, str) else content
@@ -208,6 +224,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/healthz":
             return self.json_response(200, {"status": "ok"})
+        if self.path == "/api/live-ledger/status":
+            try:
+                return self.json_response(200, durable_ledger_status())
+            except Exception as exc:
+                print("live_ledger_check_error", type(exc).__name__)
+                return self.json_response(503, {
+                    "connected": False,
+                    "configured": bool(os.environ.get("LIVE_RISK_DB")),
+                    "live_trading_enabled": False,
+                    "error": "Durable risk ledger is unavailable; live trading remains disabled.",
+                })
         if self.path == "/api/markets":
             try:
                 return self.json_response(200, {"markets": market_payload(get_open_markets())})
@@ -234,6 +261,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("kalshi_demo_market_error", type(exc).__name__)
                 return self.json_response(502, {"error": "Kalshi Demo public market feed unavailable"})
+        if self.path == "/api/demo/orders":
+            try:
+                result = KalshiDemoClient().list_orders()
+                return self.json_response(200, result)
+            except Exception as exc:
+                print("kalshi_demo_orders_error", type(exc).__name__)
+                return self.json_response(502, {"error": "Could not load Demo order history. Verify Demo authentication."})
         if self.path not in ("/", "/index.html"):
             return self.send(404, "Not found")
 
@@ -271,6 +305,7 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <p><strong>Real-money trading: DISABLED.</strong> This application does not send orders to Kalshi.</p>
 <p class="muted">Public market reads require no API key. Signals below describe observable spread/liquidity only; they are not forecasts or trade recommendations.</p></div>
 <div class="card"><h2>Kalshi Demo account · isolated connection</h2><p id="demoStatus" class="muted">Checking Demo credentials…</p><div class="grid"><div class="metric">Demo balance<b id="demoBalance">—</b></div><div class="metric">Demo positions<b id="demoPositions">—</b></div></div><p class="muted">Uses only KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY with Kalshi Demo hosts. No Production credentials or orders are used by this connection.</p><p id="demoFeed" class="muted">Demo market feed will be checked separately.</p></div>
+<div class="card"><h2>Demo order ticket · DEMO ONLY</h2><p class="muted">Uses Kalshi Demo funds only. One contract maximum per order; immediate-or-cancel. Confirm you are testing in Demo before submitting.</p><form id="demoOrder"><label>Demo market ticker<input id="demoTicker" required maxlength="100" placeholder="Paste a ticker from Demo markets"></label><label>Outcome<select id="demoOutcome"><option value="yes">Buy YES</option><option value="no">Buy NO</option></select></label><label>Limit price (¢)<input id="demoPrice" type="number" min="1" max="99" value="10" required></label><button type="submit">Submit Demo test order</button></form><p id="demoOrderMsg" class="status muted">No Demo order submitted.</p><h3>Demo order history</h3><button id="refreshDemoOrders" type="button">Refresh Demo orders</button><div id="demoOrders" class="muted">Load Demo orders after authentication.</div></div>
 <div class="card"><h2>Kalshi Production account · read-only setup</h2><p id="accountStatus" class="muted">Checking configuration…</p><div class="grid"><div class="metric">Available balance<b id="accountBalance">—</b></div><div class="metric">Open positions<b id="accountPositions">—</b></div></div><p class="muted">This connection only reads account balance and positions. It cannot place, cancel, or modify orders.</p><h3>Secure private-key file checklist</h3><ol><li>In Render, open this service → Environment → Secret Files.</li><li>Add the original Production private key file. Do not paste its contents into this app, ChatGPT, GitHub, or a normal environment variable.</li><li>Set the Secret File filename to <code>kalshi_production_private_key.pem</code>.</li><li>Its mounted path must be <code>/etc/secrets/kalshi_production_private_key.pem</code>. The app is configured to check that exact path.</li><li>Keep <code>KALSHI_API_KEY_ID</code> set to the matching Production API Key ID. Save and redeploy, then refresh this page.</li></ol><p id="keySetup" class="status muted">Checking private-key file…</p><p class="muted">The app checks file presence and PEM format without displaying or transmitting the key. A successful format check is not proof that the key matches; the read-only account test below must succeed. Render Secret Files are managed in Render, not uploaded through this page.</p></div>
 <div class="card"><h2>Paper risk controls</h2><div class="grid">
 <div class="metric">Max cost per paper trade<b>$0.50</b></div>
@@ -310,6 +345,12 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cents=n=>(Number(n)/100).toLocaleString(undefined,{style:'currency',currency:'USD'});
 async function loadDemo(){try{const r=await fetch("/api/demo/status");const d=await r.json();$("demoStatus").textContent=d.key_type?"Detected key type: "+d.key_type+" · "+d.message:d.message;if(!d.authenticated){$("demoBalance").textContent="Not connected";$("demoPositions").textContent="—";}else{const b=d.balance||{};const v=b.balance_dollars??(b.balance!=null?(Number(b.balance)/100).toFixed(2):null);$("demoBalance").textContent=v==null?"—":"$"+Number(v).toFixed(2);$("demoPositions").textContent=Array.isArray(d.positions)?d.positions.length:"—";}const mr=await fetch("/api/demo/markets");if(!mr.ok)throw Error();const md=await mr.json();$("demoFeed").textContent="Demo public feed connected · "+md.markets.length+" open Demo markets.";}catch(e){$("demoFeed").textContent="Demo market feed unavailable; check Render logs.";}}
+async function loadDemoOrders(){
+ try{const r=await fetch('/api/demo/orders');const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order history unavailable');const orders=d.orders||[];$('demoOrders').innerHTML=orders.map(o=>'<div class="metric"><b>'+esc(o.ticker||'')+'</b><small> '+esc(o.side||o.outcome_side||'')+' · '+esc(o.status||'')+' · filled '+esc(o.fill_count_fp??o.fill_count??'0')+' / remaining '+esc(o.remaining_count_fp??o.remaining_count??'0')+'</small>'+(o.order_id?'<button type="button" data-cancel="'+esc(o.order_id)+'">Cancel Demo order</button>':'')+'</div>').join('')||'No Demo orders returned.';$('demoOrders').querySelectorAll('[data-cancel]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Cancel this Demo order?'))return;const cr=await fetch('/api/demo/orders/'+encodeURIComponent(b.dataset.cancel),{method:'DELETE'});const cd=await cr.json();if(!cr.ok){$('demoOrderMsg').textContent=cd.error||'Cancel failed';return;}$('demoOrderMsg').textContent='Demo cancel request accepted.';await loadDemoOrders();}));}
+ catch(e){$('demoOrders').textContent='Demo order history unavailable. Check Demo key permissions.';}
+}
+$('demoOrder').addEventListener('submit',async e=>{e.preventDefault();const msg=$('demoOrderMsg');msg.textContent='Submitting Demo-only order…';try{const r=await fetch('/api/demo/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('demoTicker').value,outcome:$('demoOutcome').value,price_cents:Number($('demoPrice').value),count:1})});const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order rejected');msg.textContent='Demo order request accepted. Review fill and remaining quantity below.';msg.className='status ok';await loadDemoOrders();}catch(err){msg.textContent=err.message;msg.className='status bad';}});
+$('refreshDemoOrders').addEventListener('click',loadDemoOrders);
 async function loadAccount(){
  try{
   const r=await fetch('/api/account/status');const d=await r.json();
@@ -367,7 +408,7 @@ $('settle').addEventListener('submit',async e=>{e.preventDefault();const msg=$('
  try{const r=await fetch('/api/paper/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('settleTicker').value,outcome:$('outcome').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Settlement rejected');msg.textContent='Paper result recorded. P/L: '+cents(d.pnl_cents)+'.';msg.className='status ok';await loadPaper();}
  catch(err){msg.textContent=err.message;msg.className='status bad';}
 });
-async function refresh(){await Promise.all([loadMarkets(),loadPaper(),loadAccount(),loadDemo(),loadBtcPrediction()]);}
+async function refresh(){await Promise.all([loadMarkets(),loadPaper(),loadAccount(),loadDemo(),loadDemoOrders(),loadBtcPrediction()]);}
 refresh();setInterval(refresh,60000);
 </script></body></html>"""
         self.send(200, page)
@@ -379,6 +420,12 @@ refresh();setInterval(refresh,60000);
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
         try:
             data = self.read_json()
+            if self.path == "/api/demo/orders":
+                result = KalshiDemoClient().create_order(
+                    data.get("ticker"), data.get("outcome"),
+                    data.get("price_cents"), data.get("count", 1)
+                )
+                return self.json_response(201, {"environment": "demo", "real_money": False, "order": result})
             if self.path == "/api/paper/place":
                 result = PAPER.place(PaperOrder(
                     ticker=data.get("ticker"),
@@ -396,6 +443,24 @@ refresh();setInterval(refresh,60000);
         except Exception as exc:
             print("paper_action_error", type(exc).__name__, str(exc)[:250])
             return self.json_response(500, {"error":"Paper ledger operation failed"})
+
+    def do_DELETE(self):
+        if not self.authorized():
+            return
+        if not self.rate_ok():
+            return self.json_response(429, {"error":"Too many requests; wait one minute"})
+        prefix = "/api/demo/orders/"
+        if not self.path.startswith(prefix):
+            return self.json_response(404, {"error":"Not found"})
+        order_id = urllib.parse.unquote(self.path[len(prefix):].split("?", 1)[0])
+        try:
+            result = KalshiDemoClient().cancel_order(order_id)
+            return self.json_response(200, {"environment":"demo", "real_money":False, "result":result})
+        except ValueError as exc:
+            return self.json_response(400, {"error":str(exc)})
+        except Exception as exc:
+            print("kalshi_demo_cancel_error", type(exc).__name__)
+            return self.json_response(502, {"error":"Demo cancel request failed; verify order ID and Demo authentication."})
 
     def log_message(self, fmt, *args):
         print("http", self.address_string(), fmt % args)

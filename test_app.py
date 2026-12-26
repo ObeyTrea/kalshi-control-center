@@ -34,8 +34,9 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
     def test_no_order_submission_routes_or_real_order_calls(self):
         with open("app.py", encoding="utf-8") as source_file:
             handler_source = source_file.read().lower()
-        self.assertNotIn("create_order", handler_source)
-        self.assertNotIn("portfolio/events/orders", handler_source)
+        self.assertIn("kalshidemoclient().create_order", handler_source)
+        self.assertIn('self.path == "/api/demo/orders"', handler_source)
+        self.assertNotIn("external-api.kalshi.com/trade-api/v2/portfolio/events/orders", handler_source)
         self.assertNotIn("external-api.kalshi.com", handler_source)
         self.assertIn("real-money trading: disabled.", handler_source)
 

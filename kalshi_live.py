@@ -124,6 +124,11 @@ class DailyRiskLedger:
                 (day, client_order_id, ticker, cents, int(time.time())),
             )
 
+    def reconciliation_candidates(self, limit: int = 100) -> list[dict]:
+        if self._postgres is not None:
+            return self._postgres.reconciliation_candidates(limit)
+        return []
+
     def mark_outcome(self, client_order_id: str, state: str, exchange_order_id: str | None = None,
                      filled_count: str = "0", remaining_count: str | None = None,
                      response_json: dict | None = None) -> None:

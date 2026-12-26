@@ -1,0 +1,106 @@
+import unittest
+from unittest.mock import patch
+
+import btc_official_settlements as importer
+
+
+class FakeCursor:
+    def __init__(self):
+        self.statements = []
+
+    def execute(self, sql, params=None):
+        self.statements.append((sql, params))
+
+
+class FakeConnection:
+    def __init__(self):
+        self.cur = FakeCursor()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def cursor(self):
+        return self.cur
+
+
+class OfficialSettlementImporterTests(unittest.TestCase):
+    def test_collects_only_officially_settled_yes_no_rows_across_pages(self):
+        connections = []
+
+        def connect(_url):
+            connection = FakeConnection()
+            connections.append(connection)
+            return connection
+
+        pages = [
+            {
+                "markets": [
+                    {
+                        "ticker": "KXBTC15M-TEST-YES",
+                        "event_ticker": "KXBTC15M-TEST",
+                        "status": "settled",
+                        "result": "yes",
+                        "settlement_ts": "2026-12-01T00:15:00Z",
+                    },
+                    {
+                        "ticker": "KXBTC15M-TEST-OPEN",
+                        "status": "open",
+                        "result": "",
+                        "settlement_ts": None,
+                    },
+                ],
+                "cursor": "page-two",
+            },
+            {
+                "markets": [
+                    {
+                        "ticker": "KXBTC15M-TEST-NO",
+                        "event_ticker": "KXBTC15M-TEST",
+                        "status": "settled",
+                        "result": "no",
+                        "settlement_ts": "2026-12-01T00:30:00Z",
+                    }
+                ],
+                "cursor": None,
+            },
+        ]
+
+        with patch.object(importer, "_fetch_page", side_effect=pages) as fetch:
+            result = importer._collect_endpoint(
+                "/historical/markets", "postgres://test", connect
+            )
+
+        self.assertEqual(result, {"pages": 2, "upserted": 2, "skipped": 1})
+        self.assertEqual(fetch.call_count, 2)
+        inserts = [
+            statement
+            for connection in connections
+            for statement, _params in connection.cur.statements
+            if "INSERT INTO btc_official_market_settlements" in statement
+        ]
+        self.assertEqual(len(inserts), 2)
+        self.assertIn("ON CONFLICT (market_ticker) DO UPDATE", inserts[0])
+
+    def test_repeated_pagination_cursor_fails_closed(self):
+        def connect(_url):
+            return FakeConnection()
+
+        page = {"markets": [], "cursor": "same-cursor"}
+        with patch.object(importer, "_fetch_page", return_value=page):
+            with self.assertRaisesRegex(RuntimeError, "repeated pagination cursor"):
+                importer._collect_endpoint(
+                    "/markets", "postgres://test", connect
+                )
+
+    def test_database_missing_does_not_start_or_enable_import(self):
+        with patch.object(importer, "_db_url", return_value=None):
+            result = importer.import_official_settlements(connect=lambda _url: None)
+        self.assertEqual(result["status"], "DATABASE_UNAVAILABLE")
+        self.assertFalse(result["execution_allowed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

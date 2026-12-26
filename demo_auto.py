@@ -46,6 +46,13 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lif
     result = predict()
     if result.get("series_ticker") != "KXBTC15M":
         return {"status": "skipped", "reason": "Prediction is not for KXBTC15M.", "prediction": result, "real_orders_sent": False}
+    # Never route proxy or unvalidated model output into even the Demo order path.
+    # The prediction must be based on the contract's official CF-BRTI settlement
+    # reference and pass the documented chronological holdout gates.
+    if result.get("settlement_data_source") != "CF_BRTI":
+        return {"status": "skipped", "reason": "Official CF-BRTI settlement data is required; proxy data cannot authorize an order.", "prediction": result, "real_orders_sent": False}
+    if result.get("strategy_validation_status") != "PASS" or result.get("strategy_validation_holdout_markets", 0) < 500:
+        return {"status": "skipped", "reason": "Strategy has not passed the minimum 500-market chronological CF-BRTI holdout validation.", "prediction": result, "real_orders_sent": False}
     if result.get("seconds_left", 0) <= 90:
         return {"status": "skipped", "reason": "Too close to contract close; no order sent.", "prediction": result, "real_orders_sent": False}
 

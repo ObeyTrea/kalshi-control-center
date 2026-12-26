@@ -98,6 +98,32 @@ class LiveAutoTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "BLOCKED_VALIDATION")
 
+    def test_proxy_data_cannot_authorize_production_order(self):
+        called = {"client": False}
+        class FakeClient:
+            def __init__(self): called["client"] = True
+        prediction = {
+            "status": "PREDICTION_AVAILABLE",
+            "settlement_data_source": "COINBASE_PROXY",
+            "market_ticker": "KXBTC15M-TEST-00",
+            "model_yes_probability": 0.30,
+            "yes_ask": 0.60,
+            "no_ask": 0.40,
+            "seconds_left": 300,
+            "close_time_utc": "2026-12-26T12:15:00Z",
+        }
+        readiness = {
+            "execution_allowed": True,
+            "strategy_validation": {"status": "PASS", "validation_gates": REQUIRED_GATES},
+        }
+        result = run_live_prediction_order(
+            lambda: readiness, client_factory=FakeClient,
+            prediction_fn=lambda: prediction, record_fn=lambda _p: True,
+            environ=enabled_env(),
+        )
+        self.assertEqual(result["status"], "BLOCKED_DATA_SOURCE")
+        self.assertFalse(called["client"])
+
     def test_order_submission_uses_idempotent_no_order_path_only_after_all_gates(self):
         calls = {}
         class FakeClient:
@@ -110,6 +136,7 @@ class LiveAutoTests(unittest.TestCase):
 
         prediction = {
             "status": "PREDICTION_AVAILABLE",
+            "settlement_data_source": "CF_BRTI",
             "market_ticker": "KXBTC15M-TEST-00",
             "model_yes_probability": 0.30,
             "yes_ask": 0.60,

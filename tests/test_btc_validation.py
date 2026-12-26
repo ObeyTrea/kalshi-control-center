@@ -54,6 +54,23 @@ class BtcValidationTests(unittest.TestCase):
         self.assertEqual(status["status"], "DATA_STORE_UNAVAILABLE")
         self.assertFalse(status["execution_allowed"])
 
+    def test_validation_rejects_edge_that_disappears_after_cent_rounding(self):
+        rows = []
+        for index in range(4):
+            rows.append({
+                "market_ticker": f"KXBTC15M-ROUND-{index}",
+                "time": f"2026-12-26T10:{index:02d}:00+00:00",
+                "settlement_source": "KALSHI_OFFICIAL",
+                "settlement_outcome": "yes",
+                "data_source": "CF_BRTI",
+                "yes_ask": 0.399,
+                "no_ask": 0.99,
+                "model_yes_probability": 0.4995,
+                "market_midpoint_probability": 0.5,
+            })
+        result = evaluate_observations(rows, train_fraction=0.5, slippage_cents=1)
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+
     def test_validation_never_promotes_collector_to_trade_approval(self):
         status = validation_status("postgresql://test", self.connector)
         self.assertEqual(status["status"], "NOT_VALIDATED")

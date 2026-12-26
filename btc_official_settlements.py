@@ -49,6 +49,8 @@ def _fetch_page(path, params):
 
 
 def _ensure_table(cur):
+    # Serialize first-time settlement-table DDL across app workers.
+    cur.execute("SELECT pg_advisory_xact_lock(867530918)")
     cur.execute("""
         CREATE TABLE IF NOT EXISTS btc_official_market_settlements (
             market_ticker TEXT PRIMARY KEY,
@@ -135,6 +137,9 @@ def _backfill_observations(database_url, connect):
     """Attach official outcomes only to matching recorded prediction observations."""
     with connect(database_url) as db:
         with db.cursor() as cur:
+            # Use the same transaction lock as record_observation() so concurrent
+            # startup/backfill and hourly collection cannot race on first-time DDL.
+            cur.execute("SELECT pg_advisory_xact_lock(867530916)")
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS btc_signal_observations (
                     observation_id BIGSERIAL PRIMARY KEY,

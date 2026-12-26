@@ -35,6 +35,8 @@ def record_observation(prediction, database_url=None, connect=None):
     payload = json.dumps(prediction, separators=(",", ":"), allow_nan=False)
     with connect(url) as db:
         with db.cursor() as cur:
+            # Serialize first-time DDL with the settlement backfill writer.
+            cur.execute("SELECT pg_advisory_xact_lock(867530916)")
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS btc_signal_observations (
                     observation_id BIGSERIAL PRIMARY KEY,

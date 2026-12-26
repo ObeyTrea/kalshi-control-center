@@ -151,6 +151,8 @@ def record_reference_snapshot(snapshot, database_url=None, connect=None):
     payload = json.dumps(snapshot, separators=(",", ":"), allow_nan=False)
     with connect(url) as db:
         with db.cursor() as cur:
+            # Serialize first-time benchmark-table DDL across app workers.
+            cur.execute("SELECT pg_advisory_xact_lock(867530917)")
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS btc_reference_benchmark_observations (
                     observation_id BIGSERIAL PRIMARY KEY,

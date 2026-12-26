@@ -13,11 +13,8 @@ MAX_ALL_IN_CENTS = 50
 
 
 def _database_url(environ=None):
-    env = os.environ if environ is None else environ
-    url = env.get("LIVE_RISK_DB", "").strip()
-    if not url.startswith(("postgres://", "postgresql://")):
-        return None
-    return url
+    from btc_storage import validation_database_url
+    return validation_database_url(environ)
 
 
 def record_observation(prediction, database_url=None, connect=None):

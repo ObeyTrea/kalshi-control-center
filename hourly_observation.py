@@ -1,4 +1,4 @@
-"""Read-only hourly CF-BRTI observation collector; this module never places orders."""
+"""Read-only quarter-hour CF-BRTI observation collector; this module never places orders."""
 from __future__ import annotations
 
 import hashlib
@@ -12,12 +12,13 @@ from datetime import datetime, timedelta, timezone
 from btc_prediction import PredictionDataError, run_prediction
 from btc_validation import record_observation
 from btc_reference_benchmark import build_reference_benchmark, record_reference_snapshot
+from btc_storage import validation_database_url
 
 
 def storage_status(database_url=None, connect=None, expected_prediction=None, expected_benchmark=None):
     """Read back storage identity and persisted counts without exposing credentials."""
-    url = database_url if database_url is not None else os.environ.get("LIVE_RISK_DB", "").strip()
-    if not url.startswith(("postgres://", "postgresql://")):
+    url = database_url if database_url is not None else validation_database_url()
+    if not url or not url.startswith(("postgres://", "postgresql://")):
         return {"configured": False, "status": "DATABASE_UNAVAILABLE", "execution_allowed": False}
     if connect is None:
         import psycopg
@@ -59,6 +60,8 @@ def storage_status(database_url=None, connect=None, expected_prediction=None, ex
             "configured": True, "status": "CONNECTED", "database": row[0],
             "schema": row[1], "database_role": row[2],
             "target_fingerprint": fingerprint,
+            "risk_ledger_database": (urlsplit(os.environ.get("LIVE_RISK_DB", "").strip()).path.lstrip("/").split("/", 1)[0] if os.environ.get("LIVE_RISK_DB", "").strip().startswith(("postgres://", "postgresql://")) else None),
+            "risk_ledger_separate": bool(os.environ.get("LIVE_RISK_DB", "").strip() and os.environ.get("LIVE_RISK_DB", "").strip() != url),
             "signal_rows": int(row[3] or 0), "benchmark_rows": int(row[4] or 0),
             "latest_signal_at_utc": row[5].isoformat() if row[5] else None,
             "latest_benchmark_at_utc": row[6].isoformat() if row[6] else None,
@@ -185,8 +188,8 @@ def seconds_until_next_collection(now=None):
 
 def start_quarter_hour_observation_collector():
     """Collect real CF-BRTI predictions and benchmark snapshots every 15 minutes."""
-    database_url = os.environ.get("LIVE_RISK_DB", "").strip()
-    if not database_url.startswith(("postgres://", "postgresql://")):
+    database_url = validation_database_url()
+    if not database_url:
         print("btc_quarter_hour_collector_disabled DATABASE_URL_NOT_CONFIGURED", flush=True)
         return
 

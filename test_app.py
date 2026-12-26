@@ -68,6 +68,8 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
         self.assertNotIn("external-api.kalshi.com/trade-api/v2/portfolio/events/orders", handler_source)
         self.assertNotIn("external-api.kalshi.com", handler_source)
         self.assertIn("real-money trading: disabled.", handler_source)
+        self.assertIn('self.path == "/api/live-readiness"', handler_source)
+        self.assertIn("checkLiveReadiness", handler_source)
 
 
 if __name__ == "__main__":

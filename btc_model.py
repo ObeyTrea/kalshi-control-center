@@ -136,6 +136,23 @@ def fee_cents(price):
     return math.ceil(FEE_RATE * price * (1.0-price) * 100.0 - 1e-12)
 
 
+def execution_cost(price, slippage_cents=1):
+    """Return conservative one-contract taker cost at the executable cent price."""
+    numeric_price = float(price)
+    if not math.isfinite(numeric_price) or not 0.01 <= numeric_price <= 0.99:
+        raise ValueError("price must be finite and between 0.01 and 0.99.")
+    if isinstance(slippage_cents, bool) or not isinstance(slippage_cents, int) or not 0 <= slippage_cents <= 10:
+        raise ValueError("slippage_cents must be an integer from 0 through 10.")
+    price_cents = math.ceil(numeric_price * 100.0 - 1e-12)
+    fee = fee_cents(price_cents / 100.0)
+    return {
+        "price_cents": price_cents,
+        "fee_cents": fee,
+        "slippage_cents": slippage_cents,
+        "all_in_cents": price_cents + fee + slippage_cents,
+    }
+
+
 def _auc(labels, probabilities):
     positives, negatives = sum(labels), len(labels) - sum(labels)
     if not positives or not negatives:
@@ -184,17 +201,19 @@ def validate(rows, train_fraction=0.70, slippage_cents=1):
     trade_pnls, trade_wins = [], 0
     for row, p in zip(test, probs):
         options = []
-        yes_net_edge = p - row["yes_ask"] - fee_cents(row["yes_ask"])/100 - slippage_cents/100
-        no_net_edge = (1-p) - row["no_ask"] - fee_cents(row["no_ask"])/100 - slippage_cents/100
+        yes_cost = execution_cost(row["yes_ask"], slippage_cents)
+        no_cost = execution_cost(row["no_ask"], slippage_cents)
+        yes_net_edge = p - yes_cost["all_in_cents"] / 100.0
+        no_net_edge = (1-p) - no_cost["all_in_cents"] / 100.0
         if yes_net_edge >= EDGE_THRESHOLD:
-            options.append(("yes", row["yes_ask"], yes_net_edge))
+            options.append(("yes", yes_net_edge, yes_cost["all_in_cents"]))
         if no_net_edge >= EDGE_THRESHOLD:
-            options.append(("no", row["no_ask"], no_net_edge))
+            options.append(("no", no_net_edge, no_cost["all_in_cents"]))
         if not options:
             continue
-        side, ask, _ = max(options, key=lambda v: v[2])
+        side, _net_edge, all_in_cents = max(options, key=lambda v: v[1])
         won = bool(row["y"]) if side == "yes" else not bool(row["y"])
-        pnl = (100 if won else 0) - round(ask*100) - fee_cents(ask) - slippage_cents
+        pnl = (100 if won else 0) - all_in_cents
         trade_pnls.append(pnl)
         trade_wins += int(won)
     count = len(trade_pnls)

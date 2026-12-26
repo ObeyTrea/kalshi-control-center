@@ -4,7 +4,7 @@ from btc_validation import evaluate_observations, _fee_cents
 
 
 def sample_row(index, *, outcome="yes", probability=0.90,
-               yes_ask=0.50, no_ask=0.50, source="KALSHI_OFFICIAL",
+               yes_ask=0.45, no_ask=0.55, source="KALSHI_OFFICIAL",
                data_source="CF_BRTI"):
     return {
         "market_ticker": f"KXBTC15M-TEST-{index:04d}",
@@ -25,7 +25,7 @@ class BTCObservationValidationTests(unittest.TestCase):
         result = evaluate_observations(rows)
         self.assertEqual(result["holdout_markets"], 3)
         self.assertEqual(result["qualifying_holdout_trades"], 3)
-        self.assertEqual(result["fee_and_slippage_adjusted_pnl_cents"], 141)
+        self.assertEqual(result["fee_and_slippage_adjusted_pnl_cents"], 156)
         self.assertEqual(_fee_cents(0.50), 2)
         self.assertEqual(result["status"], "NOT_VALIDATED")
         self.assertFalse(result["execution_allowed"])
@@ -35,6 +35,13 @@ class BTCObservationValidationTests(unittest.TestCase):
         result = evaluate_observations(rows)
         self.assertEqual(result["qualifying_holdout_trades"], 0)
         self.assertIsNone(result["fee_and_slippage_adjusted_pnl_cents"])
+
+    def test_all_in_cost_must_stay_at_or_below_fifty_cents(self):
+        rows = [sample_row(i, yes_ask=0.49, no_ask=0.51, probability=0.99)
+                for i in range(10)]
+        result = evaluate_observations(rows)
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+        self.assertEqual(result["max_all_in_cost_cents_per_contract"], 50)
 
     def test_excludes_nonofficial_or_non_brti_rows(self):
         rows = [sample_row(0, source="MODEL_GUESS"),

@@ -99,6 +99,17 @@ def choose_demo_probe_quote(orderbook_payload, max_all_in_cents=MAX_ALL_IN_CENTS
     return min(eligible, key=lambda item: item["all_in_cost_cents"]) if eligible else None
 
 
+def choose_open_btc_market(markets):
+    """The Demo API already filters status=open; require the BTC 15m ticker only."""
+    candidates = [
+        item for item in markets
+        if isinstance(item, dict)
+        and str(item.get("ticker") or "").startswith("KXBTC15M-")
+    ]
+    candidates.sort(key=lambda item: str(item.get("close_time") or ""))
+    return candidates[0] if candidates else None
+
+
 def _unwrap_order(payload):
     if isinstance(payload, dict) and isinstance(payload.get("order"), dict):
         return payload["order"]
@@ -185,8 +196,8 @@ def run_demo_lifecycle_probe(database_url=None, connect=None, client=None):
                 """, (PROBE_ID, CLIENT_ORDER_ID, datetime.now(timezone.utc)))
                 row = (None, None, None, None, "starting", Decimal("0"), None)
     ticker, outcome, price_cents, order_id, state, saved_fill_count, saved_remaining = row
-    if state in ("completed", "completed_unfilled_cancelled", "skipped_no_eligible_quote",
-                 "skipped_no_market", "unknown_submission", "failed"):
+    if state in ("completed", "completed_unfilled_cancelled",
+                 "unknown_submission", "failed"):
         return {"status": state.upper(), "order_id": order_id,
                 "orders_submitted": bool(order_id), "execution_allowed": False}
 
@@ -211,16 +222,12 @@ def run_demo_lifecycle_probe(database_url=None, connect=None, client=None):
                     "execution_allowed": False}
         else:
             markets = demo.public_markets(limit=100, series_ticker="KXBTC15M")
-            markets = [item for item in markets
-                       if str(item.get("ticker") or "").startswith("KXBTC15M-")
-                       and str(item.get("status") or "").lower() == "open"]
-            if not markets:
+            chosen = choose_open_btc_market(markets)
+            if chosen is None:
                 _save_state(connect, url, None, None, None, None,
                             "skipped_no_market", 0, None, None)
                 return {"status": "SKIPPED_NO_MARKET", "orders_submitted": False,
                         "execution_allowed": False}
-            markets.sort(key=lambda item: str(item.get("close_time") or ""))
-            chosen = markets[0]
             ticker = chosen["ticker"]
             quote = choose_demo_probe_quote(demo.get_orderbook(ticker))
             if quote is None:
@@ -308,7 +315,6 @@ def start_demo_lifecycle_probe():
                 print("btc_demo_lifecycle_probe", json.dumps(result, default=str), flush=True)
                 if result.get("status") in (
                     "COMPLETED", "COMPLETED_UNFILLED_CANCELLED",
-                    "SKIPPED_NO_ELIGIBLE_QUOTE", "SKIPPED_NO_MARKET",
                     "UNKNOWN_SUBMISSION", "FAILED",
                 ):
                     return

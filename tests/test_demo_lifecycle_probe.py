@@ -1,9 +1,18 @@
 import unittest
 
-from demo_lifecycle_probe import choose_demo_probe_quote
+from demo_lifecycle_probe import choose_demo_probe_quote, choose_open_btc_market
 
 
 class DemoLifecycleProbeTests(unittest.TestCase):
+    def test_selects_btc_market_when_demo_response_omits_status_field(self):
+        markets = [
+            {"ticker": "KXBTC15M-LATER", "close_time": "2026-12-26T11:00:00Z"},
+            {"ticker": "KXBTC15M-SOONER", "close_time": "2026-12-26T10:45:00Z"},
+            {"ticker": "KXETH15M-OTHER", "close_time": "2026-12-26T10:30:00Z"},
+        ]
+        chosen = choose_open_btc_market(markets)
+        self.assertEqual(chosen["ticker"], "KXBTC15M-SOONER")
+
     def test_selects_cheapest_marketable_outcome_within_all_in_cap(self):
         payload = {
             "orderbook_fp": {

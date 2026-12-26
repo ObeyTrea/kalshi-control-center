@@ -107,9 +107,17 @@ def start_demo_readonly_verifier():
         while True:
             try:
                 setup = demo_status()
-                markets = (KalshiDemoClient().public_markets(
+                demo_client = KalshiDemoClient()
+                markets = (demo_client.public_markets(
                     limit=100, series_ticker="KXBTC15M"
                 ) if setup.get("authenticated") else [])
+                demo_orders_payload = (demo_client.list_orders(limit=100)
+                                       if setup.get("authenticated") else {})
+                demo_orders = demo_orders_payload.get("orders", [])
+                prior_probe_order_found = any(
+                    str(item.get("client_order_id") or "") == "BTC-SENTINEL-DEMO-LIFECYCLE-V1"
+                    for item in demo_orders
+                )
                 btc_markets = [
                     market for market in markets
                     if str(market.get("ticker") or "").startswith("KXBTC15M-")
@@ -120,6 +128,9 @@ def start_demo_readonly_verifier():
                     "key_type": setup.get("key_type"),
                     "message": str(setup.get("message", ""))[:160],
                     "open_btc15m_markets": len(btc_markets),
+                    "demo_orders_checked": len(demo_orders),
+                    "orders_with_client_order_id": sum(bool(item.get("client_order_id")) for item in demo_orders),
+                    "prior_probe_order_found": prior_probe_order_found,
                     "sample_market_ticker": btc_markets[0].get("ticker") if btc_markets else None,
                     "orders_submitted": False,
                     "execution_allowed": False,

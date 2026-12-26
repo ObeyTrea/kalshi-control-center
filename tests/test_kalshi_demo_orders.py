@@ -37,16 +37,16 @@ class DemoOrderTests(unittest.TestCase):
         self.assertEqual(req.method, "POST")
         self.assertEqual(req.full_url, DEMO_TRADE_BASE + "/portfolio/events/orders")
         self.assertEqual(body["side"], "bid")
-        self.assertEqual(body["price"], "0.23")
+        self.assertEqual(body["price"], "0.2300")
         self.assertEqual(body["time_in_force"], "immediate_or_cancel")
-        self.assertEqual(body["count"], "1")
+        self.assertEqual(body["count"], "1.00")
         self.assertTrue(req.get_header("Kalshi-access-key") == "demo-key")
 
     def test_no_order_converts_to_complementary_yes_ask(self):
         self.client.create_order("TICKER", "no", 23)
         body = json.loads(self.requests[-1].data)
         self.assertEqual(body["side"], "ask")
-        self.assertEqual(body["price"], "0.77")
+        self.assertEqual(body["price"], "0.7700")
 
     def test_list_and_cancel_use_demo_hosts_and_signed_methods(self):
         self.client.list_orders()

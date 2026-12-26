@@ -11,6 +11,7 @@ from html import escape
 from decimal import Decimal, InvalidOperation
 from paper_engine import PaperEngine, PaperOrder
 from btc_prediction import run_prediction, PredictionDataError
+from independent_btc import run_independent_prediction, IndependentSignalError
 from kalshi_demo import KalshiDemoClient, demo_status
 from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from cryptography.hazmat.primitives import hashes, serialization
@@ -319,6 +320,14 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("btc_prediction_error", type(exc).__name__, str(exc)[:250])
                 return self.json_response(502, {"error": "BTC prediction data unavailable", "real_orders_sent": False})
+        if self.path == "/api/btc/independent-prediction":
+            try:
+                return self.json_response(200, run_independent_prediction())
+            except (IndependentSignalError, ValueError, KeyError) as exc:
+                return self.json_response(503, {"error": str(exc), "execution_allowed": False, "real_orders_sent": False})
+            except Exception as exc:
+                print("independent_btc_signal_error", type(exc).__name__, str(exc)[:250])
+                return self.json_response(502, {"error": "Independent BTC signal unavailable", "execution_allowed": False, "real_orders_sent": False})
         if self.path == "/api/paper/status":
             return self.json_response(200, PAPER.status())
         if self.path == "/api/account/status":
@@ -423,7 +432,7 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <p id="liveLock" class="status bad">LOCKED · Production account verification, durable risk ledger, and live order reconciliation are not complete.</p><button id="checkLiveReadiness" type="button">Run Production readiness check</button>
 <p id="liveReadinessDetails" class="muted">Read-only check. It will never submit an order or unlock live trading.</p>
 <p id="btcPrediction" class="muted">Running prediction test…</p>
-<p id="btcPredictionDetails" class="muted">Read-only model estimate. CF-BRTI spot is a proxy for Kalshi’s CF Benchmarks settlement index.</p>
+<p id="btcPredictionDetails" class="muted">Independent Coinbase spot signal only; it is not the Kalshi settlement benchmark and cannot authorize an order.</p>
 </div>\n<div class="card"><h2>Open Kalshi markets</h2><table><thead><tr><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last</th><th>Volume</th><th>Observation</th></tr></thead><tbody id="markets"><tr><td colspan="6">Loading…</td></tr></tbody></table>
 <p><small>Reloads every 60 seconds. REST market data can be briefly delayed; it is not an executable quote.</small></p></div>
 <div class="card"><h2>Record a paper trade</h2>
@@ -497,17 +506,15 @@ function chooseBtcSide(side){
 $("selectYes").addEventListener("click",()=>chooseBtcSide("yes"));
 $("selectNo").addEventListener("click",()=>chooseBtcSide("no"));
 async function loadBtcPrediction(){
- try{const r=await fetch("/api/btc/prediction-test");const d=await r.json();if(!r.ok)throw Error(d.error||"Prediction unavailable");
+ try{const r=await fetch("/api/btc/independent-prediction");const d=await r.json();if(!r.ok)throw Error(d.error||"Prediction unavailable");
  $("btcMarketTitle").textContent=d.market_title+" · "+d.market_ticker;
- const yesAsk=1-Number(d.no_bid??(1-d.yes_ask));
- const noAsk=1-Number(d.yes_bid);
- $("btcYesAsk").textContent=(yesAsk*100).toFixed(1)+"¢";
- $("btcNoAsk").textContent=(noAsk*100).toFixed(1)+"¢";
+ $("btcYesAsk").textContent=(Number(d.yes_ask)*100).toFixed(1)+"¢";
+ $("btcNoAsk").textContent=(Number(d.no_ask)*100).toFixed(1)+"¢";
  $("btcYesBidLabel").textContent="Bid "+(Number(d.yes_bid)*100).toFixed(1)+"¢";
- $("btcNoBidLabel").textContent="Bid "+(Number(d.no_bid??(1-d.yes_ask))*100).toFixed(1)+"¢";
+ $("btcNoBidLabel").textContent="Bid "+(Number(d.no_bid)*100).toFixed(1)+"¢";
  if(btcSide)chooseBtcSide(btcSide);
- $("btcPrediction").textContent=d.direction+" · model YES "+(d.model_yes_probability*100).toFixed(1)+"% · Kalshi midpoint "+(d.market_midpoint_probability*100).toFixed(1)+"%";
- $("btcPredictionDetails").textContent=d.seconds_left+"s left · target $"+d.target_price_usd.toLocaleString()+" · CF-BRTI $"+d.brti_spot_usd.toLocaleString()+" · model gap "+(d.model_minus_market*100).toFixed(1)+" percentage points. "+d.settlement_basis_warning+" "+d.model_warning;
+ $("btcPrediction").textContent=d.directional_bias+" · independent directional score "+Number(d.directional_score).toFixed(2)+" · NOT VALIDATED";
+ $("btcPredictionDetails").textContent=d.seconds_left+"s left · target $"+Number(d.target_price_usd).toLocaleString()+" · Coinbase BTC-USD $"+Number(d.features.spot_usd).toLocaleString()+". "+d.warning+" No order is eligible.";
  }catch(e){$("btcMarketTitle").textContent="BTC market unavailable";$("btcPrediction").textContent="TEST NOT AVAILABLE: "+e.message;$("btcPredictionDetails").textContent="No trade was submitted.";}
 }\nasync function loadPaper(){
  const r=await fetch('/api/paper/status');const d=await r.json();

@@ -85,5 +85,55 @@ class DemoLifecycleTests(unittest.TestCase):
         self.assertEqual(store.updates[-1][1]["state"],"unknown")
 
 
+    def test_open_remainder_stays_open_if_cancel_is_not_confirmed(self):
+        client = FakeClient(
+            {"status":"resting","fill_count_fp":"0.25","remaining_count_fp":"0.75"}
+        )
+        store = FakeStore()
+        result = reconcile_one(client,store,self.record())
+        self.assertEqual(client.cancelled,[("order-1","KXBTC15M-TEST")])
+        self.assertEqual(result["state"],"open")
+        self.assertEqual(result["filled_count"],"0.25")
+        self.assertEqual(result["remaining_count"],"0.75")
+
+    def test_fully_filled_order_is_not_cancelled(self):
+        client = FakeClient(
+            {"status":"executed","fill_count_fp":"1.00","remaining_count_fp":"0.00"}
+        )
+        store = FakeStore()
+        result = reconcile_one(client,store,self.record())
+        self.assertEqual(client.cancelled,[])
+        self.assertEqual(result["state"],"awaiting_settlement")
+        self.assertEqual(result["filled_count"],"1.00")
+
+    def test_no_settlement_is_recorded_for_unfinalized_market(self):
+        client = FakeClient(
+            {"status":"executed","fill_count":"1","remaining_count":"0"},
+            market={"market":{"status":"active","result":"yes"}}
+        )
+        store = FakeStore()
+        result = reconcile_one(client,store,self.record())
+        self.assertEqual(result["state"],"awaiting_settlement")
+        self.assertIsNone(result["settlement_result"])
+
+    def test_no_outcome_settlement_is_recorded_correctly(self):
+        client = FakeClient(
+            {"status":"executed","fill_count":"1","remaining_count":"0"},
+            market={"market":{"status":"finalized","result":"no"}}
+        )
+        store = FakeStore()
+        result = reconcile_one(client,store,self.record())
+        self.assertEqual(result["state"],"settled")
+        self.assertEqual(result["settlement_result"],"no")
+
+    def test_order_identity_mismatch_fails_closed(self):
+        client = FakeClient(
+            {"ticker":"KXBTC15M-OTHER","client_order_id":"cid-1",
+             "status":"executed","fill_count":"1","remaining_count":"0"}
+        )
+        with self.assertRaises(ValueError):
+            reconcile_one(client,FakeStore(),self.record())
+
+
 if __name__ == "__main__":
     unittest.main()

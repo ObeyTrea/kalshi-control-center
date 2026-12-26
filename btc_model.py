@@ -161,9 +161,11 @@ def _max_drawdown(pnls):
     return drawdown
 
 
-def validate(rows, train_fraction=0.70):
+def validate(rows, train_fraction=0.70, slippage_cents=1):
     if not 0.5 <= train_fraction <= 0.85:
         raise ValueError("train_fraction must be between 0.50 and 0.85.")
+    if isinstance(slippage_cents, bool) or not isinstance(slippage_cents, int) or slippage_cents < 0 or slippage_cents > 10:
+        raise ValueError("slippage_cents must be an integer from 0 through 10.")
     split = int(len(rows) * train_fraction + 1e-9)
     train, test = rows[:split], rows[split:]
     if len(train) < 50 or len(test) < 30:
@@ -182,8 +184,8 @@ def validate(rows, train_fraction=0.70):
     trade_pnls, trade_wins = [], 0
     for row, p in zip(test, probs):
         options = []
-        yes_net_edge = p - row["yes_ask"] - fee_cents(row["yes_ask"])/100
-        no_net_edge = (1-p) - row["no_ask"] - fee_cents(row["no_ask"])/100
+        yes_net_edge = p - row["yes_ask"] - fee_cents(row["yes_ask"])/100 - slippage_cents/100
+        no_net_edge = (1-p) - row["no_ask"] - fee_cents(row["no_ask"])/100 - slippage_cents/100
         if yes_net_edge >= EDGE_THRESHOLD:
             options.append(("yes", row["yes_ask"], yes_net_edge))
         if no_net_edge >= EDGE_THRESHOLD:
@@ -192,7 +194,7 @@ def validate(rows, train_fraction=0.70):
             continue
         side, ask, _ = max(options, key=lambda v: v[2])
         won = bool(row["y"]) if side == "yes" else not bool(row["y"])
-        pnl = (100 if won else 0) - round(ask*100) - fee_cents(ask)
+        pnl = (100 if won else 0) - round(ask*100) - fee_cents(ask) - slippage_cents
         trade_pnls.append(pnl)
         trade_wins += int(won)
     count = len(trade_pnls)
@@ -223,7 +225,8 @@ def validate(rows, train_fraction=0.70):
         "net_pnl_cents_one_contract_each": total_pnl,
         "average_net_pnl_cents_per_trade": (total_pnl/count) if count else None,
         "max_drawdown_cents": _max_drawdown(trade_pnls),
-        "edge_threshold_after_fee": EDGE_THRESHOLD,
+        "edge_threshold_after_fee_and_slippage": EDGE_THRESHOLD,
+        "assumed_slippage_cents_per_contract": slippage_cents,
         "validation_gates": gates,
         "limitations": [
             "CSV provenance and licensed BRTI data must be independently verified.",

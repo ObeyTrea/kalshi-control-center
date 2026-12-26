@@ -16,6 +16,7 @@ from btc_reference_benchmark import build_reference_benchmark, record_reference_
 from kalshi_demo import KalshiDemoClient, demo_status
 from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from kalshi_live import KalshiLiveOrderClient
+from live_auto import start_live_hourly_scheduler
 from btc_official_settlements import start_official_settlement_collector
 from hourly_observation import start_hourly_observation_collector
 from cryptography.hazmat.primitives import hashes, serialization
@@ -304,6 +305,8 @@ def production_readiness_snapshot():
         strategy_validation.get("status") == "PASS"
         and all(strategy_validation.get("validation_gates", {}).values())
     )
+    live_switch_enabled = os.environ.get("LIVE_TRADING_ENABLED") == "1"
+    live_auto_switch_enabled = os.environ.get("LIVE_AUTO_TRADING_ENABLED") == "1"
     checks = {
         "production_environment": production_mode,
         "production_key_format_valid": bool(key_setup.get("ready_to_test")),
@@ -311,11 +314,25 @@ def production_readiness_snapshot():
         "durable_postgres_ledger": bool(ledger.get("connected")),
         "risk_caps_configured": risk_caps,
         "emergency_stop_active": emergency_stop_active,
-        "live_switch_disabled": os.environ.get("LIVE_TRADING_ENABLED") != "1",
-        # These remain false until a complete, tested order/reconciliation release exists.
+        "live_switch_disabled": not live_switch_enabled,
+        "live_auto_switch_disabled": not live_auto_switch_enabled,
+        # This remains false until actual Production YES/NO order, fill,
+        # cancellation, settlement, and restart evidence is persisted.
         "complete_yes_no_order_lifecycle": False,
         "strategy_validated_out_of_sample": strategy_validated,
     }
+    operational_keys = (
+        "production_environment", "production_key_format_valid",
+        "production_read_only_authentication", "durable_postgres_ledger",
+        "risk_caps_configured", "complete_yes_no_order_lifecycle",
+        "strategy_validated_out_of_sample",
+    )
+    operational_ready = all(checks[key] for key in operational_keys)
+    execution_allowed = (
+        operational_ready and live_switch_enabled and live_auto_switch_enabled
+        and not emergency_stop_active
+        and os.environ.get("LIVE_RISK_ACK") == "I_ACCEPT_LIVE_RISK_LIMITS"
+    )
     blocker_messages = {
         "production_environment": "Kalshi Production environment is not selected.",
         "production_key_format_valid": "Production private-key file and key ID are not verified.",
@@ -326,18 +343,16 @@ def production_readiness_snapshot():
         "complete_yes_no_order_lifecycle": "Complete YES/NO order, fill, cancel, settlement, and restart reconciliation is not implemented and tested.",
         "strategy_validated_out_of_sample": "BTC 15-minute strategy has not passed fee-aware out-of-sample validation.",
     }
-    for key, passed in checks.items():
-        if not passed and key != "live_switch_disabled":
+    for key in operational_keys:
+        if not checks[key]:
             blockers.append(blocker_messages[key])
-    ready = all(checks[key] for key in (
-        "production_environment", "production_key_format_valid",
-        "production_read_only_authentication", "durable_postgres_ledger",
-        "risk_caps_configured", "emergency_stop_active", "live_switch_disabled",
-        "complete_yes_no_order_lifecycle", "strategy_validated_out_of_sample",
-    ))
     return {
-        "ready_for_live_trading": ready,
-        "live_trading_enabled": False,
+        "ready_for_live_trading": operational_ready,
+        "operational_ready": operational_ready,
+        "execution_allowed": execution_allowed,
+        "live_trading_enabled": live_switch_enabled,
+        "live_auto_trading_enabled": live_auto_switch_enabled,
+        "emergency_stop_active": emergency_stop_active,
         "checks": checks,
         "blockers": blockers,
         "account_message": account.get("message", "Production account status unavailable."),
@@ -667,7 +682,7 @@ async function loadLiveReadiness(){
   const r=await fetch('/api/live-readiness');const d=await r.json();
   const blockers=d.blockers||[];
   $('liveReadinessDetails').textContent=d.ready_for_live_trading
-   ? 'Pre-release checks passed. Emergency stop and live switch remain locked until a separate controlled release.'
+   ? 'Pre-release checks passed. Live execution remains controlled by the separate live switch, auto switch, and emergency stop.'
    : 'NOT READY · '+blockers.join(' · ');
   $('liveReadinessDetails').className='status '+(d.ready_for_live_trading?'ok':'bad');
  }catch(e){
@@ -844,6 +859,7 @@ def start_demo_hourly_scheduler():
 
 
 if __name__ == "__main__":
+    start_live_hourly_scheduler(production_readiness_snapshot)
     from demo_lifecycle_probe import start_demo_lifecycle_probe
     start_demo_lifecycle_probe()
     start_demo_readonly_verifier()

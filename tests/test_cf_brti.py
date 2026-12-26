@@ -1,28 +1,80 @@
+import base64
+import json
 import unittest
-from cf_brti import BRTIDataError, parse_values
+from urllib.parse import urlparse, parse_qs
+
+from cf_brti import BRTIDataError, CFBenchmarksBRTIClient, parse_values
 from btc_prediction import brti_features
 
 
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def read(self):
+        return json.dumps(self.payload).encode("utf-8")
+
+
 class BRTIFeedTests(unittest.TestCase):
-    def test_parse_authenticated_passthrough_envelope_and_order_ticks(self):
+    def test_parse_official_cf_response_and_order_ticks(self):
         now = 1_800_000_000_000
-        payload = {"data": {"payload": [
+        payload = {"payload": [
             {"value": "101.0", "time": now - 1000},
             {"value": "100.0", "time": now - 2000},
             {"value": "102.0", "time": now},
             {"value": "99.0", "time": now + 1000},
-        ]}}
+        ]}
         ticks = parse_values(payload, now_ms=now)
         self.assertEqual([x["value"] for x in ticks], [100.0, 101.0, 102.0])
 
     def test_reject_stale_feed(self):
         with self.assertRaises(BRTIDataError):
-            parse_values({"data": {"payload": [{"value": "100", "time": 1000}]}},
-                         now_ms=20_000)
+            parse_values({"payload": [{"value": "100", "time": 1000}]}, now_ms=20_000)
 
     def test_reject_empty_or_error_payload(self):
-        with self.assertRaises(BRTIDataError):
-            parse_values({"data": {"error": "not entitled", "payload": []}}, now_ms=10_000)
+        for payload in ({"error": "not entitled", "payload": []}, {"payload": []}):
+            with self.assertRaises(BRTIDataError):
+                parse_values(payload, now_ms=10_000)
+
+    def test_requires_written_permission_before_network(self):
+        called = []
+        client = CFBenchmarksBRTIClient(
+            environ={"CF_BENCHMARKS_USERNAME": "u", "CF_BENCHMARKS_API_KEY": "k"},
+            opener=lambda *a, **k: called.append(True),
+            clock=lambda: 1_800_000_000_000,
+        )
+        with self.assertRaisesRegex(BRTIDataError, "written permission"):
+            client.latest_values()
+        self.assertEqual(called, [])
+
+    def test_uses_official_basic_auth_endpoint(self):
+        now = 1_800_000_000_000
+        captured = {}
+        def opener(request, timeout):
+            captured["url"] = request.full_url
+            captured["authorization"] = request.get_header("Authorization")
+            captured["timeout"] = timeout
+            return FakeResponse({"payload": [{"value": "100000", "time": now}]})
+        client = CFBenchmarksBRTIClient(
+            environ={
+                "CF_BENCHMARKS_WRITTEN_PERMISSION_CONFIRMED": "true",
+                "CF_BENCHMARKS_USERNAME": "demo-user",
+                "CF_BENCHMARKS_API_KEY": "demo-key",
+            },
+            opener=opener,
+            clock=lambda: now,
+        )
+        ticks = client.latest_values()
+        self.assertEqual(ticks[-1]["value"], 100000.0)
+        parsed = urlparse(captured["url"])
+        self.assertEqual(parsed.netloc, "www.cfbenchmarks.com")
+        self.assertEqual(parsed.path, "/api/v1/values")
+        self.assertEqual(parse_qs(parsed.query)["id"], ["BRTI"])
+        expected = "Basic " + base64.b64encode(b"demo-user:demo-key").decode("ascii")
+        self.assertEqual(captured["authorization"], expected)
 
     def test_builds_features_from_timestamped_brtI_ticks(self):
         now = 1_800_000_000_000

@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 from paper_engine import PaperEngine, PaperOrder
 from btc_prediction import run_prediction, PredictionDataError
 from independent_btc import run_independent_prediction, IndependentSignalError
+from btc_reference_benchmark import build_reference_benchmark, record_reference_snapshot, ReferenceBenchmarkError
 from kalshi_demo import KalshiDemoClient, demo_status
 from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from cryptography.hazmat.primitives import hashes, serialization
@@ -320,6 +321,29 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("btc_prediction_error", type(exc).__name__, str(exc)[:250])
                 return self.json_response(502, {"error": "BTC prediction data unavailable", "real_orders_sent": False})
+        if self.path == "/api/btc/reference-benchmark":
+            try:
+                snapshot = build_reference_benchmark()
+                try:
+                    snapshot["observation_persisted"] = record_reference_snapshot(snapshot)
+                except Exception as persist_exc:
+                    print("btc_reference_persist_error", type(persist_exc).__name__)
+                    snapshot["observation_persisted"] = False
+                return self.json_response(200, snapshot)
+            except (ReferenceBenchmarkError, ValueError, KeyError) as exc:
+                return self.json_response(503, {
+                    "error": str(exc),
+                    "benchmark_id": "OPEN_BTC_USD_MEDIAN",
+                    "execution_allowed": False,
+                    "real_orders_sent": False,
+                })
+            except Exception as exc:
+                print("btc_reference_benchmark_error", type(exc).__name__)
+                return self.json_response(502, {
+                    "error": "Independent BTC reference benchmark unavailable",
+                    "execution_allowed": False,
+                    "real_orders_sent": False,
+                })
         if self.path == "/api/btc/validation/status":
             try:
                 from btc_validation import validation_status

@@ -12,6 +12,7 @@ from decimal import Decimal, ROUND_CEILING
 from btc_prediction import run_prediction
 from kalshi_demo import KalshiDemoClient
 from kalshi_live import DailyRiskLedger, RiskLimitError
+from demo_lifecycle import DemoLifecycleStore, reconcile_one
 
 MAX_ORDER_CENTS = 50
 DAILY_CAP_CENTS = 200
@@ -23,7 +24,7 @@ def _client_order_id(ticker: str, close_time: str) -> str:
     return "demo-btc-" + digest
 
 
-def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
+def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lifecycle_store=None):
     env = environ if environ is not None else os.environ
     if env.get("DEMO_AUTO_TRADING_ENABLED") != "1":
         return {"status": "disabled", "environment": "demo", "real_orders_sent": False}
@@ -62,6 +63,15 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
         return {"status": "skipped", "reason": "Executable price plus the conservative 5-cent fee reserve exceeds the 50-cent per-order cap.", "prediction": result, "real_orders_sent": False}
     ticker = str(result["market_ticker"])
     client_order_id = _client_order_id(ticker, str(result["close_time_utc"]))
+    api = client or KalshiDemoClient(env)
+    lifecycle = lifecycle_store or DemoLifecycleStore(database_url)
+    try:
+        # Persist intent before risk reservation and before the network submit.
+        # A crash at any later point is therefore discoverable on restart.
+        lifecycle.record_intent(client_order_id, ticker, outcome)
+    except Exception:
+        return {"status":"blocked", "reason":"Could not persist Demo order intent; no order sent.", "real_orders_sent":False}
+
     ledger = DailyRiskLedger(database_url)
     try:
         ledger.reserve(client_order_id, ticker, reserved_risk_cents, DAILY_CAP_CENTS)
@@ -70,7 +80,6 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
     except Exception:
         return {"status": "risk_blocked", "reason": "Risk reservation failed; no Demo order sent.", "prediction": result, "real_orders_sent": False}
 
-    api = client or KalshiDemoClient(env)
     try:
         response = api.create_order(ticker, outcome, price_cents, 1, client_order_id=client_order_id)
         order = response.get("order", response)
@@ -78,6 +87,7 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
         filled = str(order.get("fill_count_fp", order.get("fill_count", "0")))
         remaining = str(order.get("remaining_count_fp", order.get("remaining_count", "0")))
         ledger.mark_outcome(client_order_id, "accepted", order_id, filled, remaining, response)
+        lifecycle_result = reconcile_one(api, lifecycle, {"client_order_id": client_order_id, "ticker": ticker, "exchange_order_id": order_id, "outcome": outcome, "state": "open"}) if order_id else {"state": "unknown"}
         return {
             "status": "submitted_demo",
             "environment": "demo",
@@ -90,12 +100,39 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
             "order_id": order_id,
             "filled_count": filled,
             "remaining_count": remaining,
+            "lifecycle": lifecycle_result,
             "prediction": result,
         }
     except Exception as exc:
         # Do not retry an ambiguous submit. Keep the risk reservation charged.
         try:
             ledger.mark_outcome(client_order_id, "unknown", None, "0", None, {"error_type": type(exc).__name__})
+            lifecycle.update(client_order_id, state="unknown", snapshot={"error_type": type(exc).__name__})
         except Exception:
             pass
         return {"status": "unknown_outcome", "reason": "Demo order outcome is unknown. Reconcile before retrying.", "real_orders_sent": False, "ticker": ticker, "client_order_id": client_order_id}
+
+
+
+def reconcile_demo_orders(environ=None, client=None, lifecycle_store=None):
+    """Recover all durable Demo intents after restart; never creates an order."""
+    env = environ if environ is not None else os.environ
+    database_url = env.get("LIVE_RISK_DB", "").strip()
+    if not database_url.startswith(("postgres://", "postgresql://")):
+        return {"status": "blocked", "reason": "Durable PostgreSQL unavailable.", "reconciled": 0}
+    api = client or KalshiDemoClient(env)
+    store = lifecycle_store or DemoLifecycleStore(database_url)
+    results = []
+    for record in store.pending():
+        try:
+            results.append(reconcile_one(api, store, record))
+        except Exception as exc:
+            # Keep the record unresolved and risk reserved; never resubmit.
+            try:
+                store.update(record["client_order_id"], state="unknown",
+                             snapshot={"reconciliation_error": type(exc).__name__})
+            except Exception:
+                pass
+            results.append({"client_order_id": record["client_order_id"],
+                            "state": "unknown", "retry_permitted": False})
+    return {"status": "complete", "reconciled": len(results), "orders": results}

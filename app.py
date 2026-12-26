@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from paper_engine import PaperEngine, PaperOrder
 from btc_prediction import run_prediction, PredictionDataError
 from kalshi_demo import KalshiDemoClient, demo_status
-from demo_auto import run_demo_prediction_order
+from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 
@@ -325,6 +325,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response(200, private_account_snapshot())
         if self.path == "/api/demo/status":
             return self.json_response(200, demo_status())
+        if self.path == "/api/demo/auto/reconcile":
+            try:
+                return self.json_response(200, reconcile_demo_orders())
+            except Exception as exc:
+                print("demo_reconcile_error", type(exc).__name__)
+                return self.json_response(503, {"status":"blocked","reconciled":0,"retry_permitted":False})
         if self.path == "/api/demo/auto/status":
             enabled = os.environ.get("DEMO_AUTO_TRADING_ENABLED") == "1"
             configured = bool(os.environ.get("LIVE_RISK_DB", "").startswith(("postgres://", "postgresql://")))
@@ -579,6 +585,25 @@ refresh();setInterval(refresh,60000);
     def log_message(self, fmt, *args):
         print("http", self.address_string(), fmt % args)
 
+def start_demo_reconciliation_worker():
+    """Reconcile existing Demo orders independently of whether new automation is enabled."""
+    if not os.environ.get("LIVE_RISK_DB", "").startswith(("postgres://", "postgresql://")):
+        return
+    def worker():
+        while True:
+            try:
+                result = reconcile_demo_orders()
+                if result.get("reconciled"):
+                    print("demo_reconciliation", json.dumps({
+                        "status": result.get("status"),
+                        "reconciled": result.get("reconciled"),
+                    }))
+            except Exception as exc:
+                print("demo_reconciliation_error", type(exc).__name__)
+            time.sleep(60)
+    threading.Thread(target=worker, name="demo-order-reconciliation", daemon=True).start()
+
+
 def start_demo_hourly_scheduler():
     """Run Demo-only prediction workflow hourly when explicitly enabled."""
     if os.environ.get("DEMO_AUTO_TRADING_ENABLED") != "1":
@@ -601,6 +626,7 @@ def start_demo_hourly_scheduler():
 
 
 if __name__ == "__main__":
+    start_demo_reconciliation_worker()
     start_demo_hourly_scheduler()
     port = int(os.environ.get("PORT", "10000"))
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

@@ -163,6 +163,12 @@ class KalshiDemoClient:
             "note": "Cancellation does not reverse fills already executed; reconcile fill_count and remaining_count.",
         }
 
+    def get_market(self, ticker):
+        """Read the public Demo market record, including final settlement result."""
+        if not isinstance(ticker, str) or not ticker.strip() or len(ticker) > 128:
+            raise ValueError("A valid Demo market ticker is required.")
+        return self._request("/markets/" + urllib.parse.quote(ticker, safe=""), authenticated=False)
+
     def public_markets(self, limit=50):
         query = urllib.parse.urlencode({"limit": min(max(int(limit), 1), 100), "status": "open"})
         return self._request("/markets?" + query, authenticated=False).get("markets", [])

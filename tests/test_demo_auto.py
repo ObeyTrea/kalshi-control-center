@@ -22,7 +22,32 @@ class FakeClient:
 
     def create_order(self, *args, **kwargs):
         self.calls.append((args, kwargs))
-        return {"order": {"order_id": "demo-123", "fill_count": "1.00", "remaining_count": "0.00"}}
+        return {"order": {"order_id": "demo-123", "status":"executed", "fill_count": "1.00", "remaining_count": "0.00"}}
+
+    def get_order(self, order_id):
+        return {"order":{"order_id":order_id,"status":"executed","fill_count":"1.00","remaining_count":"0.00"}}
+
+    def get_market(self, ticker):
+        return {"market":{"status":"active","result":""}}
+
+    def list_orders(self, limit=100):
+        return {"orders":[]}
+
+    def cancel_order(self, order_id, ticker):
+        return {"ok":True}
+
+
+class FakeLifecycle:
+    def __init__(self):
+        self.records=[]
+        self.updates=[]
+
+    def record_intent(self, *args):
+        self.records.append(args)
+
+    def update(self, *args, **kwargs):
+        self.updates.append((args,kwargs))
+
 
 
 def prediction():
@@ -49,7 +74,7 @@ class DemoAutoTests(unittest.TestCase):
     def test_submits_only_demo_order_after_durable_reservation(self):
         ledger = FakeLedger
         with patch("demo_auto.DailyRiskLedger", ledger):
-            result = run_demo_prediction_order(self.env, prediction, self.client)
+            result = run_demo_prediction_order(self.env, prediction, self.client, FakeLifecycle())
         self.assertEqual(result["status"], "submitted_demo")
         self.assertEqual(result["environment"], "demo")
         self.assertFalse(result["real_orders_sent"])

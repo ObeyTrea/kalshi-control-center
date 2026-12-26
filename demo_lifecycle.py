@@ -150,7 +150,8 @@ def reconcile_one(client, store, record):
         status = str(order.get("status", "unknown")).lower()
 
     snapshot = dict(order)
-    if remaining > 0:
+    terminal_statuses = {"executed", "canceled", "cancelled", "rejected", "expired"}
+    if remaining > 0 and status not in terminal_statuses:
         state = "open"
     else:
         state = "awaiting_settlement"

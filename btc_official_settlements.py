@@ -210,24 +210,24 @@ def start_official_settlement_collector():
     """Initialize storage and import at startup, then refresh every six hours."""
     database_url = _db_url()
     if not database_url:
-        print("btc_official_settlement_collector_disabled DATABASE_URL_NOT_CONFIGURED")
+        print("btc_official_settlement_collector_disabled DATABASE_URL_NOT_CONFIGURED", flush=True)
         return
 
     def worker():
         while True:
             try:
                 import psycopg
-                with psycopg.connect(database_url) as db:
+                with psycopg.connect(database_url, connect_timeout=10) as db:
                     with db.cursor() as cur:
                         _ensure_table(cur)
-                print("btc_official_settlement_storage_ready")
-                result = import_official_settlements(database_url=database_url)
-                print("btc_official_settlement_import", json.dumps(result, default=str))
+                print("btc_official_settlement_storage_ready", flush=True)
+                result = import_official_settlements(database_url=database_url, connect=lambda url: psycopg.connect(url, connect_timeout=10))
+                print("btc_official_settlement_import", json.dumps(result, default=str), flush=True)
             except Exception as exc:
                 # Never log connection strings, request URLs, or market payloads.
-                print("btc_official_settlement_import_error", type(exc).__name__)
+                print("btc_official_settlement_import_error", type(exc).__name__, flush=True)
             time.sleep(6 * 60 * 60)
 
     import threading
-    print("btc_official_settlement_collector_starting DATABASE_URL_CONFIGURED")
+    print("btc_official_settlement_collector_starting DATABASE_URL_CONFIGURED", flush=True)
     threading.Thread(target=worker, name="btc-official-settlement-import", daemon=True).start()

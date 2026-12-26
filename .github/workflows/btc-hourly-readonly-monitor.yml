@@ -1,0 +1,29 @@
+name: Hourly BTC 15m Read-Only Monitor
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btc-hourly-readonly-monitor
+  cancel-in-progress: false
+
+jobs:
+  prediction-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Generate read-only BTC prediction snapshot
+        run: python btc_prediction.py

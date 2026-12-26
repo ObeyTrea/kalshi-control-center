@@ -92,9 +92,13 @@ def private_account_snapshot():
     if not status["ready_to_test"]:
         return {"configured": False, "authenticated": False, "setup": status, "message": status["message"]}
     try:
-        balance = kalshi_private_get("/portfolio/balance")
-        positions = kalshi_private_get("/portfolio/positions?count_filter=position")
-        return {"configured": True, "authenticated": True, "setup": status, "balance": balance, "positions": positions.get("market_positions", positions.get("positions", [])), "message": "Authenticated read-only account connection is working."}
+        from kalshi_account_read import read_private_account
+        account = read_private_account(kalshi_private_get, page_size=100, max_pages=3)
+        return {
+            "configured": True, "authenticated": True, "setup": status,
+            **account,
+            "message": "Authenticated read-only account connection is working for balance, positions, orders, and fills.",
+        }
     except urllib.error.HTTPError as exc:
         print("kalshi_auth_http_error", exc.code)
         return {"configured": True, "authenticated": False, "setup": status, "message": "Kalshi rejected the read-only account request. Confirm the Production Key ID and PEM are a matching pair and the key has account-read permission."}
@@ -161,6 +165,8 @@ def start_production_readonly_verifier():
                     "key_source": setup.get("key_source"),
                     "key_format_valid": bool(setup.get("key_format_valid")),
                     "position_count": len(snapshot.get("positions", [])),
+                    "order_count": len(snapshot.get("orders", [])),
+                    "fill_count": len(snapshot.get("fills", [])),
                     "live_switch_enabled": os.environ.get("LIVE_TRADING_ENABLED") == "1",
                     "emergency_stop_active": os.environ.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() != "OFF",
                     "risk_ack_present": os.environ.get("LIVE_RISK_ACK") == "I_ACCEPT_LIVE_RISK_LIMITS",
@@ -617,7 +623,7 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <p class="muted">Public market reads require no API key. Signals below describe observable spread/liquidity only; they are not forecasts or trade recommendations.</p></div>
 <div class="card"><h2>Kalshi Demo account · isolated connection</h2><p id="demoStatus" class="muted">Checking Demo credentials…</p><div class="grid"><div class="metric">Demo balance<b id="demoBalance">—</b></div><div class="metric">Demo positions<b id="demoPositions">—</b></div></div><p class="muted">Uses only KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY with Kalshi Demo hosts. No Production credentials or orders are used by this connection.</p><p id="demoFeed" class="muted">Demo market feed will be checked separately.</p></div>
 <div class="card"><h2>Demo order ticket · DEMO ONLY</h2><p class="muted">Uses Kalshi Demo funds only. One contract maximum per order; immediate-or-cancel. Confirm you are testing in Demo before submitting.</p><form id="demoOrder"><label>Demo market ticker<input id="demoTicker" required maxlength="100" placeholder="Paste a ticker from Demo markets"></label><label>Outcome<select id="demoOutcome"><option value="yes">Buy YES</option><option value="no">Buy NO</option></select></label><label>Limit price (¢)<input id="demoPrice" type="number" min="1" max="99" value="10" required></label><button type="submit">Submit Demo test order</button></form><p id="demoOrderMsg" class="status muted">No Demo order submitted.</p><h3>Demo order history</h3><button id="refreshDemoOrders" type="button">Refresh Demo orders</button><div id="demoOrders" class="muted">Load Demo orders after authentication.</div></div>
-<div class="card"><h2>Kalshi Production account · read-only setup</h2><p id="accountStatus" class="muted">Checking configuration…</p><div class="grid"><div class="metric">Available balance<b id="accountBalance">—</b></div><div class="metric">Open positions<b id="accountPositions">—</b></div></div><p class="muted">This connection only reads account balance and positions. It cannot place, cancel, or modify orders.</p><h3>Secure private-key file checklist</h3><ol><li>In Render, open this service → Environment → Secret Files.</li><li>Add the original Production private key file. Do not paste its contents into this app, ChatGPT, GitHub, or a normal environment variable.</li><li>Set the Secret File filename to <code>kalshi_production_private_key.pem</code>.</li><li>Its mounted path must be <code>/etc/secrets/kalshi_production_private_key.pem</code>. The app is configured to check that exact path.</li><li>Keep <code>KALSHI_API_KEY_ID</code> set to the matching Production API Key ID. Save and redeploy, then refresh this page.</li></ol><p id="keySetup" class="status muted">Checking private-key file…</p><p class="muted">The app checks file presence and PEM format without displaying or transmitting the key. A successful format check is not proof that the key matches; the read-only account test below must succeed. Render Secret Files are managed in Render, not uploaded through this page.</p></div>
+<div class="card"><h2>Kalshi Production account · read-only setup</h2><p id="accountStatus" class="muted">Checking configuration…</p><div class="grid"><div class="metric">Available balance<b id="accountBalance">—</b></div><div class="metric">Open positions<b id="accountPositions">—</b></div></div><p class="muted">This authenticated Production connection reads balance, positions, recent orders, and recent fills (up to three pages of 100 per collection). It cannot place, cancel, or modify orders. A next cursor means older recent-history pages remain; this is not a lifetime archive.</p><h3>Secure private-key file checklist</h3><ol><li>In Render, open this service → Environment → Secret Files.</li><li>Add the original Production private key file. Do not paste its contents into this app, ChatGPT, GitHub, or a normal environment variable.</li><li>Set the Secret File filename to <code>kalshi_production_private_key.pem</code>.</li><li>Its mounted path must be <code>/etc/secrets/kalshi_production_private_key.pem</code>. The app is configured to check that exact path.</li><li>Keep <code>KALSHI_API_KEY_ID</code> set to the matching Production API Key ID. Save and redeploy, then refresh this page.</li></ol><p id="keySetup" class="status muted">Checking private-key file…</p><p class="muted">The app checks file presence and PEM format without displaying or transmitting the key. A successful format check is not proof that the key matches; the read-only account test below must succeed. Render Secret Files are managed in Render, not uploaded through this page.</p></div>
 <div class="card"><h2>Paper risk controls</h2><div class="grid">
 <div class="metric">Max cost per paper trade<b>$0.50</b></div>
 <div class="metric">Daily loss limit<b>$2.00</b></div>
@@ -674,7 +680,9 @@ async function loadAccount(){
   const bal=d.balance||{};
   const val=bal.balance_dollars??(bal.balance!=null?(Number(bal.balance)/100).toFixed(2):null);
   $('accountBalance').textContent=val==null?'—':'$'+Number(val).toFixed(2);
+  const summary=d.read_summary||{};
   $('accountPositions').textContent=Array.isArray(d.positions)?d.positions.length:'—';
+  $('accountStatus').textContent=d.message+' · positions '+(summary.positions_count??'—')+' · recent orders '+(summary.orders_count??'—')+' · recent fills '+(summary.fills_count??'—')+(summary.orders_truncated||summary.fills_truncated?' · history page limit reached':'');
  }catch(e){$('accountStatus').textContent='Could not check Kalshi account connection.';}
 }
 async function loadLiveReadiness(){

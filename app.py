@@ -16,7 +16,7 @@ from btc_reference_benchmark import build_reference_benchmark, record_reference_
 from kalshi_demo import KalshiDemoClient, demo_status
 from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from kalshi_live import KalshiLiveOrderClient
-from live_auto import start_live_hourly_scheduler
+from live_auto import start_live_hourly_scheduler, seconds_until_next_quarter_hour
 from btc_official_settlements import start_official_settlement_collector
 from hourly_observation import start_quarter_hour_observation_collector
 from cryptography.hazmat.primitives import hashes, serialization
@@ -853,24 +853,24 @@ def start_demo_reconciliation_worker():
 
 
 def start_demo_hourly_scheduler():
-    """Run Demo-only prediction workflow hourly when explicitly enabled."""
+    """Run the Demo-only BTC workflow on each 15-minute UTC boundary when enabled."""
     if os.environ.get("DEMO_AUTO_TRADING_ENABLED") != "1":
         return
     def worker():
         while True:
-            delay = 3600 - (time.time() % 3600)
-            time.sleep(delay)
+            time.sleep(seconds_until_next_quarter_hour())
             try:
                 result = run_demo_prediction_order()
-                print("demo_hourly_workflow", json.dumps({
+                print("demo_quarter_hour_workflow", json.dumps({
                     "status": result.get("status"),
                     "ticker": result.get("ticker"),
                     "outcome": result.get("outcome"),
                     "order_id": result.get("order_id"),
+                    "real_orders_sent": False,
                 }))
             except Exception as exc:
-                print("demo_hourly_workflow_error", type(exc).__name__)
-    threading.Thread(target=worker, name="demo-hourly-predict-order", daemon=True).start()
+                print("demo_quarter_hour_workflow_error", type(exc).__name__)
+    threading.Thread(target=worker, name="demo-quarter-hour-predict-order", daemon=True).start()
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from btc_reference_benchmark import build_reference_benchmark, record_reference_
 from kalshi_demo import KalshiDemoClient, demo_status
 from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from kalshi_live import KalshiLiveOrderClient
+from btc_official_settlements import start_official_settlement_collector
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 
@@ -177,8 +178,7 @@ def production_readiness_snapshot():
     try:
         ledger = durable_ledger_status()
     except Exception as exc:
-        print("live_readiness_ledger_error", type(exc).__name__)
-        ledger = {"connected": False, "configured": bool(os.environ.get("LIVE_RISK_DB"))}
+        print("live_readiness_ledger_error", type(exc).__name__)        ledger = {"connected": False, "configured": bool(os.environ.get("LIVE_RISK_DB"))}
 
     risk_caps = (
         os.environ.get("LIVE_MAX_TRADE_CENTS") == "50"
@@ -357,13 +357,19 @@ class Handler(BaseHTTPRequestHandler):
                     "execution_allowed": False,
                     "real_orders_sent": False,
                 })
-            except Exception as exc:
-                print("btc_reference_benchmark_error", type(exc).__name__)
+            except Exception as exc:                print("btc_reference_benchmark_error", type(exc).__name__)
                 return self.json_response(502, {
                     "error": "Independent BTC reference benchmark unavailable",
                     "execution_allowed": False,
                     "real_orders_sent": False,
                 })
+        if self.path == "/api/btc/official-settlements/status":
+            try:
+                from btc_official_settlements import settlement_import_status
+                return self.json_response(200, settlement_import_status())
+            except Exception as exc:
+                print("btc_official_settlement_status_error", type(exc).__name__)
+                return self.json_response(503, {"status": "UNAVAILABLE", "official_settlements": 0, "execution_allowed": False})
         if self.path == "/api/btc/validation/status":
             try:
                 from btc_validation import validation_status
@@ -537,8 +543,7 @@ async function loadAccount(){
 }
 async function loadLiveReadiness(){
  try{
-  const r=await fetch('/api/live-readiness');const d=await r.json();
-  const blockers=d.blockers||[];
+  const r=await fetch('/api/live-readiness');const d=await r.json();  const blockers=d.blockers||[];
   $('liveReadinessDetails').textContent=d.ready_for_live_trading
    ? 'Pre-release checks passed. Emergency stop and live switch remain locked until a separate controlled release.'
    : 'NOT READY · '+blockers.join(' · ');
@@ -717,6 +722,7 @@ def start_demo_hourly_scheduler():
 
 
 if __name__ == "__main__":
+    start_official_settlement_collector()
     start_demo_reconciliation_worker()
     start_demo_hourly_scheduler()
     port = int(os.environ.get("PORT", "10000"))

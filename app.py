@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from paper_engine import PaperEngine, PaperOrder
 from btc_prediction import run_prediction, PredictionDataError
 from kalshi_demo import KalshiDemoClient, demo_status
-from demo_auto import run_demo_prediction_order
+from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 
@@ -325,6 +325,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response(200, private_account_snapshot())
         if self.path == "/api/demo/status":
             return self.json_response(200, demo_status())
+        if self.path == "/api/demo/auto/reconcile":
+            try:
+                return self.json_response(200, reconcile_demo_orders())
+            except Exception as exc:
+                print("demo_reconcile_error", type(exc).__name__)
+                return self.json_response(503, {"status":"blocked","reconciled":0,"retry_permitted":False})
         if self.path == "/api/demo/auto/status":
             enabled = os.environ.get("DEMO_AUTO_TRADING_ENABLED") == "1"
             configured = bool(os.environ.get("LIVE_RISK_DB", "").startswith(("postgres://", "postgresql://")))
@@ -584,10 +590,23 @@ def start_demo_hourly_scheduler():
     if os.environ.get("DEMO_AUTO_TRADING_ENABLED") != "1":
         return
     def worker():
+        try:
+            recovery = reconcile_demo_orders()
+            print("demo_startup_reconciliation", json.dumps({
+                "status": recovery.get("status"),
+                "reconciled": recovery.get("reconciled"),
+            }))
+        except Exception as exc:
+            print("demo_startup_reconciliation_error", type(exc).__name__)
         while True:
             delay = 3600 - (time.time() % 3600)
             time.sleep(delay)
             try:
+                recovery = reconcile_demo_orders()
+                print("demo_hourly_reconciliation", json.dumps({
+                    "status": recovery.get("status"),
+                    "reconciled": recovery.get("reconciled"),
+                }))
                 result = run_demo_prediction_order()
                 print("demo_hourly_workflow", json.dumps({
                     "status": result.get("status"),

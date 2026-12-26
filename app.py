@@ -234,7 +234,8 @@ def production_readiness_snapshot():
         "checks": checks,
         "blockers": blockers,
         "account_message": account.get("message", "Production account status unavailable."),
-        "ledger_configured": bool(ledger.get("configured")),\n        "strategy_validation": strategy_validation,
+        "ledger_configured": bool(ledger.get("configured")),
+        "strategy_validation": strategy_validation,
     }
 
 

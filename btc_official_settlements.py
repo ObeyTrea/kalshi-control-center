@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 BASE = "https://external-api.kalshi.com/trade-api/v2"
 SERIES = "KXBTC15M"
 PAGE_SIZE = 1000
+SETTLEMENT_REFRESH_SECONDS = 15 * 60
 USER_AGENT = "BTC-Sentinel-Official-Settlement-Collector/1.0"
 
 
@@ -293,8 +294,17 @@ def settlement_import_status(database_url=None, connect=None):
     }
 
 
+def settlement_refresh_delay(status):
+    """Refresh official labels each quarter-hour; retry transient contention/errors sooner."""
+    if status == "ALREADY_RUNNING":
+        return 60
+    if status == "PARTIAL":
+        return 300
+    return SETTLEMENT_REFRESH_SECONDS
+
+
 def start_official_settlement_collector():
-    """Initialize storage and import at startup, then refresh every six hours."""
+    """Initialize storage at startup, then refresh official labels every 15 minutes."""
     database_url = _db_url()
     if not database_url:
         print("btc_official_settlement_collector_disabled DATABASE_URL_NOT_CONFIGURED", flush=True)
@@ -313,11 +323,12 @@ def start_official_settlement_collector():
                 print("btc_official_settlement_storage_ready", "database", database_name, flush=True)
                 result = import_official_settlements(database_url=database_url, connect=lambda url: psycopg.connect(url, connect_timeout=10))
                 print("btc_official_settlement_import", json.dumps(result, default=str), flush=True)
-                delay = 60 if result.get("status") == "ALREADY_RUNNING" else (300 if result.get("status") == "PARTIAL" else 6 * 60 * 60)
+                delay = settlement_refresh_delay(result.get("status"))
             except Exception as exc:
                 # Never log connection strings, request URLs, or market payloads.
                 print("btc_official_settlement_import_error", type(exc).__name__, getattr(exc, "code", ""), flush=True)
                 delay = 300
+            print("btc_official_settlement_next_refresh_seconds", delay, flush=True)
             time.sleep(delay)
 
     import threading

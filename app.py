@@ -101,6 +101,39 @@ def private_account_snapshot():
         print("kalshi_auth_error", type(exc).__name__)
         return {"configured": True, "authenticated": False, "setup": status, "message": "Read-only account check failed. Check the service logs for the error type; key contents are never logged."}
 
+def start_demo_readonly_verifier():
+    """Verify Demo credentials and public market access without submitting orders."""
+    def worker():
+        while True:
+            try:
+                setup = demo_status()
+                markets = KalshiDemoClient().public_markets()
+                btc_markets = [
+                    market for market in markets
+                    if str(market.get("ticker") or "").startswith("KXBTC15M-")
+                    and str(market.get("status") or "").lower() == "open"
+                ]
+                report = {
+                    "configured": bool(setup.get("configured")),
+                    "key_source": setup.get("key_source"),
+                    "key_format_valid": bool(setup.get("key_format_valid")),
+                    "authenticated": True,
+                    "open_btc15m_markets": len(btc_markets),
+                    "sample_market_ticker": btc_markets[0].get("ticker") if btc_markets else None,
+                    "orders_submitted": False,
+                    "execution_allowed": False,
+                }
+                print("kalshi_demo_readonly_verification",
+                      json.dumps(report), flush=True)
+            except Exception as exc:
+                print("kalshi_demo_readonly_verification_error",
+                      type(exc).__name__, getattr(exc, "code", ""), flush=True)
+            time.sleep(6 * 60 * 60)
+
+    threading.Thread(target=worker, name="kalshi-demo-readonly-verifier",
+                     daemon=True).start()
+
+
 def start_production_readonly_verifier():
     """Verify the configured Production key with read-only account calls only."""
     def worker():
@@ -794,6 +827,7 @@ def start_demo_hourly_scheduler():
 
 
 if __name__ == "__main__":
+    start_demo_readonly_verifier()
     start_production_readonly_verifier()
     start_production_reconciliation_worker()
     start_official_settlement_collector()

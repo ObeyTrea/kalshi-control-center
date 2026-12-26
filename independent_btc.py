@@ -172,3 +172,19 @@ def run_independent_prediction():
         "warning": "Coinbase spot is an independent signal input only. It does not establish the contract's settlement value; this score is not a calibrated probability and is not approved for order execution.",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
     }
+
+
+if __name__ == "__main__":
+    try:
+        result = run_independent_prediction()
+    except Exception as exc:
+        result = {
+            "mode": "INDEPENDENT_SPOT_SIGNAL_READ_ONLY",
+            "status": "skipped",
+            "reason": str(exc)[:250],
+            "strategy_validation_status": "NOT_VALIDATED",
+            "execution_allowed": False,
+            "real_orders_sent": False,
+            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+    print(json.dumps(result, indent=2))

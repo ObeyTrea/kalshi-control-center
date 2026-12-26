@@ -14,7 +14,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
-from btc_model import EDGE_THRESHOLD, fee_cents
+from btc_model import EDGE_THRESHOLD, execution_cost
 from btc_prediction import run_prediction
 from btc_validation import record_observation, validation_status
 from kalshi_live import KalshiLiveOrderClient

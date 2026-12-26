@@ -70,8 +70,8 @@ class DemoOrderTests(unittest.TestCase):
 
     def test_http_error_includes_safe_exchange_message(self):
         def opener(_request, timeout=15):
-            error = HTTPError("https://demo.invalid", 409, "Conflict", {}, None)
-            error.fp = BytesIO(b'{"message":"Market is closed"}')
+            error = HTTPError("https://demo.invalid", 409, "Conflict", {},
+                               BytesIO(b'{"message":"Market is closed"}'))
             raise error
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         pem = key.private_bytes(serialization.Encoding.PEM,

@@ -297,6 +297,14 @@ class Handler(BaseHTTPRequestHandler):
                     "live_trading_enabled": False,
                     "error": "Durable risk ledger is unavailable; live trading remains disabled.",
                 })
+        if self.path.startswith("/api/live/orders/"):
+            try:
+                order_id = urllib.parse.unquote(self.path.split("?", 1)[0].rsplit("/", 1)[-1])
+                result = KalshiLiveOrderClient().get_order(order_id)
+                return self.json_response(200, result)
+            except Exception as exc:
+                print("live_order_read_error", type(exc).__name__)
+                return self.json_response(502, {"error": "Live order status could not be retrieved; reconcile in Kalshi before retrying."})
         if self.path == "/api/live-readiness":
             try:
                 return self.json_response(200, production_readiness_snapshot())
@@ -582,6 +590,17 @@ refresh();setInterval(refresh,60000);
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
         try:
             data = self.read_json()
+            if self.path == "/api/live/orders":
+                outcome = str(data.get("outcome", "")).lower()
+                client = KalshiLiveOrderClient()
+                args = (data.get("ticker"), data.get("price_cents"), data.get("count", "1.00"))
+                if outcome == "yes":
+                    result = client.place_yes_bid(*args, client_order_id=data.get("client_order_id"))
+                elif outcome == "no":
+                    result = client.place_no_bid(*args, client_order_id=data.get("client_order_id"))
+                else:
+                    return self.json_response(400, {"error": "Outcome must be yes or no."})
+                return self.json_response(201, {"environment": "production", "order": result})
             if self.path == "/api/demo/auto-trade/run":
                 result = run_demo_prediction_order()
                 status = 201 if result.get("status") == "submitted_demo" else 200
@@ -615,6 +634,18 @@ refresh();setInterval(refresh,60000);
             return
         if not self.rate_ok():
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
+        live_prefix = "/api/live/orders/"
+        if self.path.startswith(live_prefix):
+            try:
+                parsed = urllib.parse.urlsplit(self.path)
+                order_id = urllib.parse.unquote(parsed.path[len(live_prefix):])
+                query = urllib.parse.parse_qs(parsed.query)
+                ticker = (query.get("market_ticker") or [""])[0]
+                result = KalshiLiveOrderClient().cancel_order(order_id, ticker)
+                return self.json_response(200, {"environment": "production", **result})
+            except Exception as exc:
+                print("live_order_cancel_error", type(exc).__name__)
+                return self.json_response(502, {"error": "Live cancellation failed or is unconfirmed. Check the order in Kalshi and reconcile fills before retrying."})
         prefix = "/api/demo/orders/"
         if not self.path.startswith(prefix):
             return self.json_response(404, {"error":"Not found"})

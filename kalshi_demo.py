@@ -117,7 +117,7 @@ class KalshiDemoClient:
         query = urllib.parse.urlencode({"limit": min(max(int(limit), 1), 100)})
         return self._request("/portfolio/orders?" + query)
 
-    def create_order(self, ticker, outcome, price_cents, count=1):
+    def create_order(self, ticker, outcome, price_cents, count=1, client_order_id=None):
         if not isinstance(ticker, str) or not ticker.strip() or len(ticker) > 100:
             raise ValueError("A valid market ticker is required.")
         if outcome not in ("yes", "no"):
@@ -127,12 +127,16 @@ class KalshiDemoClient:
         if type(count) is not int or not 1 <= count <= 1:
             raise ValueError("Demo test orders are limited to one contract.")
         yes_price = price_cents if outcome == "yes" else 100 - price_cents
+        if client_order_id is None:
+            client_order_id = __import__("uuid").uuid4().hex
+        if not isinstance(client_order_id, str) or not __import__("re").fullmatch(r"[-A-Za-z0-9_:+=/]{1,64}", client_order_id):
+            raise ValueError("client_order_id contains unsupported characters or is too long.")
         payload = {
             "ticker": ticker.strip(), "side": "bid" if outcome == "yes" else "ask",
             "count": str(count), "price": f"0.{yes_price:02d}",
             "time_in_force": "immediate_or_cancel", "post_only": False,
             "cancel_order_on_pause": True,
-            "client_order_id": __import__("uuid").uuid4().hex,
+            "client_order_id": client_order_id,
         }
         return self._request("/portfolio/events/orders", authenticated=True, method="POST", payload=payload)
 

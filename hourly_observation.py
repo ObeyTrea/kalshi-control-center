@@ -9,6 +9,41 @@ from datetime import datetime, timedelta, timezone
 
 from btc_prediction import PredictionDataError, run_prediction
 from btc_validation import record_observation
+from btc_reference_benchmark import build_reference_benchmark, record_reference_snapshot
+
+
+def collect_reference_benchmark(benchmark_fn=None, record_fn=None):
+    """Collect and persist an independent public-venue benchmark snapshot."""
+    build = benchmark_fn or build_reference_benchmark
+    persist = record_fn or record_reference_snapshot
+    try:
+        snapshot = build()
+    except Exception as exc:
+        return {
+            "status": "BENCHMARK_UNAVAILABLE",
+            "error_type": type(exc).__name__,
+            "execution_allowed": False,
+            "real_orders_sent": False,
+        }
+    try:
+        saved = bool(persist(snapshot))
+    except Exception as exc:
+        return {
+            "status": "BENCHMARK_PERSISTENCE_ERROR",
+            "error_type": type(exc).__name__,
+            "quality_status": snapshot.get("quality_status"),
+            "execution_allowed": False,
+            "real_orders_sent": False,
+        }
+    return {
+        "status": "BENCHMARK_RECORDED" if saved else "BENCHMARK_NOT_PERSISTED",
+        "benchmark_id": snapshot.get("benchmark_id"),
+        "generated_at_utc": snapshot.get("generated_at_utc"),
+        "quality_status": snapshot.get("quality_status"),
+        "observation_persisted": saved,
+        "execution_allowed": False,
+        "real_orders_sent": False,
+    }
 
 
 def collect_hourly_observation(prediction_fn=None, record_fn=None):
@@ -63,7 +98,7 @@ def collect_hourly_observation(prediction_fn=None, record_fn=None):
 
 
 def start_hourly_observation_collector():
-    """Collect immediately, then at each UTC hour boundary, without placing orders."""
+    """Collect BTC signal and independent benchmark immediately, then hourly."""
     database_url = os.environ.get("LIVE_RISK_DB", "").strip()
     if not database_url.startswith(("postgres://", "postgresql://")):
         print("btc_hourly_observation_collector_disabled DATABASE_URL_NOT_CONFIGURED",
@@ -72,6 +107,8 @@ def start_hourly_observation_collector():
 
     def worker():
         while True:
+            benchmark_result = collect_reference_benchmark()
+            print("btc_reference_benchmark", json.dumps(benchmark_result, default=str), flush=True)
             result = collect_hourly_observation()
             print("btc_hourly_observation", json.dumps(result, default=str), flush=True)
             now = datetime.now(timezone.utc)

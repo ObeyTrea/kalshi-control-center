@@ -1,6 +1,7 @@
 import unittest
 
 from hourly_observation import collect_hourly_observation
+from btc_prediction import PredictionDataError
 
 
 class HourlyObservationTests(unittest.TestCase):
@@ -44,9 +45,10 @@ class HourlyObservationTests(unittest.TestCase):
 
     def test_prediction_error_fails_closed(self):
         def fail():
-            raise RuntimeError("no feed")
+            raise PredictionDataError("CF-BRTI feed is stale; prediction skipped.")
         result = collect_hourly_observation(prediction_fn=fail)
         self.assertEqual(result["status"], "PREDICTION_UNAVAILABLE")
+        self.assertIn("CF-BRTI feed is stale", result["reason"])
         self.assertFalse(result["execution_allowed"])
 
 

@@ -81,6 +81,9 @@ class OfficialSettlementImporterTests(unittest.TestCase):
 
         self.assertEqual(result, {"pages": 2, "upserted": 2, "skipped": 1})
         self.assertEqual(fetch.call_count, 2)
+        for call in fetch.call_args_list:
+            self.assertEqual(call.args[1]["series_ticker"], "KXBTC15M")
+            self.assertNotIn("mve_filter", call.args[1])
         inserts = [
             statement
             for connection in connections

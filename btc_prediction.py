@@ -145,4 +145,19 @@ def run_prediction():
 
 
 if __name__ == "__main__":
-    print(json.dumps(run_prediction(), indent=2))
+    try:
+        result = run_prediction()
+    except PredictionDataError as exc:
+        # A scheduled snapshot can legitimately land in the final minute of a
+        # 15-minute contract. Report a structured skip instead of failing the
+        # entire hourly monitor; all other data errors remain visible failures.
+        if "final minute; prediction skipped" not in str(exc):
+            raise
+        result = {
+            "mode": "READ_ONLY_PREDICTION_TEST",
+            "status": "skipped",
+            "reason": str(exc),
+            "real_orders_sent": False,
+            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+    print(json.dumps(result, indent=2))

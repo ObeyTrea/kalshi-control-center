@@ -1,6 +1,6 @@
 import unittest
 
-from hourly_observation import collect_hourly_observation, collect_reference_benchmark
+from datetime import datetime, timezone\n\nfrom hourly_observation import (collect_hourly_observation, collect_reference_benchmark,\n                               seconds_until_next_collection)
 from btc_prediction import PredictionDataError
 
 
@@ -13,6 +13,12 @@ class HourlyObservationTests(unittest.TestCase):
             "candidate_side": "yes",
             "generated_at_utc": "2026-12-26T10:00:00+00:00",
         }
+
+    def test_quarter_hour_scheduler_targets_five_minutes_before_close(self):
+        now = datetime(2026, 12, 26, 19, 7, 30, tzinfo=timezone.utc)
+        self.assertEqual(seconds_until_next_collection(now), 150.0)
+        now = datetime(2026, 12, 26, 19, 58, 0, tzinfo=timezone.utc)
+        self.assertEqual(seconds_until_next_collection(now), 720.0)
 
     def test_records_official_observation_without_order_execution(self):
         persisted = []

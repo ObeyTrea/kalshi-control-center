@@ -134,14 +134,15 @@ def import_official_settlements(database_url=None, connect=None):
     if connect is None:
         import psycopg
         connect = psycopg.connect
-    # Prevent concurrent app instances from running duplicate full imports.
-    with connect(url) as db:
-        with db.cursor() as cur:
+    # Hold a session-level advisory lock across all pages to prevent duplicate
+    # imports if the service is later scaled to multiple instances.
+    lock_db = connect(url)
+    try:
+        with lock_db.cursor() as cur:
             cur.execute("SELECT pg_try_advisory_lock(867530915)")
             locked = cur.fetchone()[0]
-            if not locked:
-                return {"status": "ALREADY_RUNNING", "execution_allowed": False}
-    try:
+        if not locked:
+            return {"status": "ALREADY_RUNNING", "execution_allowed": False}
         live = _collect_endpoint("/markets", url, connect)
         historical = _collect_endpoint("/historical/markets", url, connect)
         with connect(url) as db:
@@ -168,9 +169,11 @@ def import_official_settlements(database_url=None, connect=None):
             "execution_allowed": False,
         }
     finally:
-        with connect(url) as db:
-            with db.cursor() as cur:
+        try:
+            with lock_db.cursor() as cur:
                 cur.execute("SELECT pg_advisory_unlock(867530915)")
+        finally:
+            lock_db.close()
 
 
 def settlement_import_status(database_url=None, connect=None):

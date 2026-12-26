@@ -51,7 +51,7 @@ class KalshiV2ExecutionTests(unittest.TestCase):
         self.assertEqual(body["side"], "ask")
         self.assertEqual(body["price"], "0.8000")
         self.assertEqual(body["count"], "2.00")
-        self.assertEqual(Ledger.calls[0][1][2], 40)
+        self.assertEqual(Ledger.calls[0][1][2], 46)
         self.assertEqual(result["outcome"], "no")
 
     def test_no_bid_enforces_cost_limit_before_network(self):

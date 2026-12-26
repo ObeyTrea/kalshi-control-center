@@ -12,6 +12,7 @@ from decimal import Decimal, ROUND_CEILING
 from btc_prediction import run_prediction
 from kalshi_demo import KalshiDemoClient
 from kalshi_live import DailyRiskLedger, RiskLimitError
+from demo_lifecycle import DemoLifecycleStore, reconcile_one
 
 MAX_ORDER_CENTS = 50
 DAILY_CAP_CENTS = 200
@@ -23,7 +24,7 @@ def _client_order_id(ticker: str, close_time: str) -> str:
     return "demo-btc-" + digest
 
 
-def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
+def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lifecycle_store=None):
     env = environ if environ is not None else os.environ
     if env.get("DEMO_AUTO_TRADING_ENABLED") != "1":
         return {"status": "disabled", "environment": "demo", "real_orders_sent": False}
@@ -71,13 +72,16 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
         return {"status": "risk_blocked", "reason": "Risk reservation failed; no Demo order sent.", "prediction": result, "real_orders_sent": False}
 
     api = client or KalshiDemoClient(env)
+    lifecycle = lifecycle_store or DemoLifecycleStore(database_url)
     try:
+        lifecycle.record_intent(client_order_id, ticker, outcome)
         response = api.create_order(ticker, outcome, price_cents, 1, client_order_id=client_order_id)
         order = response.get("order", response)
         order_id = order.get("order_id")
         filled = str(order.get("fill_count_fp", order.get("fill_count", "0")))
         remaining = str(order.get("remaining_count_fp", order.get("remaining_count", "0")))
         ledger.mark_outcome(client_order_id, "accepted", order_id, filled, remaining, response)
+        lifecycle_result = reconcile_one(api, lifecycle, {"client_order_id": client_order_id, "ticker": ticker, "exchange_order_id": order_id, "outcome": outcome, "state": "open"}) if order_id else {"state": "unknown"}
         return {
             "status": "submitted_demo",
             "environment": "demo",
@@ -90,12 +94,14 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
             "order_id": order_id,
             "filled_count": filled,
             "remaining_count": remaining,
+            "lifecycle": lifecycle_result,
             "prediction": result,
         }
     except Exception as exc:
         # Do not retry an ambiguous submit. Keep the risk reservation charged.
         try:
             ledger.mark_outcome(client_order_id, "unknown", None, "0", None, {"error_type": type(exc).__name__})
+            lifecycle.update(client_order_id, state="unknown", snapshot={"error_type": type(exc).__name__})
         except Exception:
             pass
         return {"status": "unknown_outcome", "reason": "Demo order outcome is unknown. Reconcile before retrying.", "real_orders_sent": False, "ticker": ticker, "client_order_id": client_order_id}

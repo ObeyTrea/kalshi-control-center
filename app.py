@@ -141,6 +141,22 @@ def market_payload(markets):
         })
     return result
 
+def durable_ledger_status():
+    """Read-only connectivity check for the managed PostgreSQL risk ledger."""
+    from kalshi_live import DailyRiskLedger
+    database_url = os.environ.get("LIVE_RISK_DB", "").strip()
+    if not database_url.startswith(("postgres://", "postgresql://")):
+        return {"connected": False, "configured": False, "live_trading_enabled": False}
+    ledger = DailyRiskLedger(database_url)
+    committed = ledger.committed_today()
+    return {
+        "connected": True,
+        "configured": True,
+        "committed_risk_today_cents": committed,
+        "live_trading_enabled": False,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, content, kind="text/html; charset=utf-8"):
         body = content.encode("utf-8") if isinstance(content, str) else content
@@ -202,6 +218,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/healthz":
             return self.json_response(200, {"status": "ok"})
+        if self.path == "/api/live-ledger/status":
+            try:
+                return self.json_response(200, durable_ledger_status())
+            except Exception as exc:
+                print("live_ledger_check_error", type(exc).__name__)
+                return self.json_response(503, {
+                    "connected": False,
+                    "configured": bool(os.environ.get("LIVE_RISK_DB")),
+                    "live_trading_enabled": False,
+                    "error": "Durable risk ledger is unavailable; live trading remains disabled.",
+                })
         if self.path == "/api/markets":
             try:
                 return self.json_response(200, {"markets": market_payload(get_open_markets())})

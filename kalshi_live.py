@@ -377,14 +377,16 @@ class KalshiLiveOrderClient:
         self._config()
         if not isinstance(order_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{8,64}", order_id):
             raise ValueError("Invalid Kalshi order ID.")
-        return self._request("GET", f"/trade-api/v2/portfolio/events/orders/{order_id}")
+        return self._request("GET", f"/trade-api/v2/portfolio/orders/{order_id}")
 
-    def cancel_order(self, order_id: str) -> dict:
-        """Cancel an order by exchange ID. Any fills before cancellation remain executed."""
+    def cancel_order(self, order_id: str, ticker: str) -> dict:
+        """Cancel an order by ID, routing to its exchange shard using the market ticker."""
         self._config()
         if not isinstance(order_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{8,64}", order_id):
             raise ValueError("Invalid Kalshi order ID.")
-        result = self._request("DELETE", f"/trade-api/v2/portfolio/events/orders/{order_id}")
+        if not isinstance(ticker, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{3,128}", ticker):
+            raise ValueError("A valid market ticker is required for shard-aware cancellation.")
+        result = self._request("DELETE", f"/trade-api/v2/portfolio/events/orders/{order_id}?market_ticker={ticker}")
         return {
             "order_id": order_id,
             "cancel_response": result,

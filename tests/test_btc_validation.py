@@ -14,6 +14,8 @@ class FakeCursor:
         if len(self.calls) == 1:
             return self.result
         return (0,)
+    def fetchall(self):
+        return []
 
 
 class FakeConnection:
@@ -52,17 +54,18 @@ class BtcValidationTests(unittest.TestCase):
     def test_validation_never_promotes_collector_to_trade_approval(self):
         status = validation_status("postgresql://test", self.connector)
         self.assertEqual(status["status"], "NOT_VALIDATED")
-        self.assertIsNone(status["fee_and_slippage_adjusted_pnl"])
+        self.assertIsNone(status["fee_and_slippage_adjusted_pnl_cents"])
+        self.assertEqual(status["holdout_markets"], 0)
+        self.assertEqual(status["qualifying_holdout_trades"], 0)
         self.assertFalse(status["execution_allowed"])
 
-    def test_qualifying_trade_count_is_scoped_to_chronological_holdout(self):
+    def test_validation_uses_latest_preclose_official_observation_per_market(self):
         validation_status("postgresql://test", self.connector)
-        trade_query = self.connection.cur.calls[2][0]
-        self.assertIn("WITH market_labels AS", trade_query)
-        self.assertIn("rn > market_count * 0.70", trade_query)
-        self.assertIn("yes_ask > 0 AND yes_ask < 1", trade_query)
-        self.assertIn("no_ask > 0 AND no_ask < 1", trade_query)
-        self.assertIn("settlement_source = 'KALSHI_OFFICIAL'", trade_query)
+        selection_query = self.connection.cur.calls[0][0]
+        self.assertIn("SELECT DISTINCT ON (market_ticker)", selection_query)
+        self.assertIn("generated_at_utc < settlement_time_utc", selection_query)
+        self.assertIn("settlement_source = 'KALSHI_OFFICIAL'", selection_query)
+        self.assertIn("ORDER BY market_ticker, generated_at_utc DESC", selection_query)
 
 
 if __name__ == "__main__":

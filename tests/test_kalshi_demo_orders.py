@@ -1,4 +1,6 @@
 import json
+from io import BytesIO
+from urllib.error import HTTPError
 import unittest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
@@ -65,6 +67,21 @@ class DemoOrderTests(unittest.TestCase):
             self.client.create_order("TICKER", "yes", 23, count=2)
         with self.assertRaises(ValueError):
             self.client.create_order("TICKER", "yes", 0)
+
+    def test_http_error_includes_safe_exchange_message(self):
+        def opener(_request, timeout=15):
+            error = HTTPError("https://demo.invalid", 409, "Conflict", {}, None)
+            error.fp = BytesIO(b'{"message":"Market is closed"}')
+            raise error
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = key.private_bytes(serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+        client = KalshiDemoClient({
+            "KALSHI_DEMO_API_KEY_ID": "demo-key",
+            "KALSHI_DEMO_PRIVATE_KEY": pem,
+        }, opener=opener)
+        with self.assertRaisesRegex(RuntimeError, "Market is closed"):
+            client.create_order("TICKER", "yes", 23)
 
     def test_demo_credentials_required_not_production_fallback(self):
         client = KalshiDemoClient({"KALSHI_API_KEY_ID":"prod", "KALSHI_PRIVATE_KEY":"prod"})

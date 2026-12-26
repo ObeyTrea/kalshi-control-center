@@ -15,8 +15,8 @@ from decimal import Decimal, InvalidOperation
 from kalshi_demo import KalshiDemoClient
 
 
-PROBE_ID = "btc-sentinel-demo-lifecycle-v1"
-CLIENT_ORDER_ID = "BTC-SENTINEL-DEMO-LIFECYCLE-V1"
+PROBE_ID = "btc-sentinel-demo-lifecycle-v2"
+CLIENT_ORDER_ID = "BTC-SENTINEL-DEMO-LIFECYCLE-V2"
 MAX_ALL_IN_CENTS = 50
 SLIPPAGE_CENTS = 1
 

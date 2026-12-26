@@ -1,8 +1,8 @@
-"""Read-only BTC 15-minute prediction snapshot for Kalshi.
+"""Read-only BTC 15-minute prediction using the official CF-BRTI feed.
 
-Uses Kalshi's public KXBTC15M market/order book and Coinbase BTC-USD spot
-candles as a transparent proxy for the CF Benchmarks settlement index.
-Never places orders. The proxy mismatch is reported in every result.
+The normal approximation is exploratory, not a trained/validated strategy.
+The Demo order gate separately requires a PASS from btc_model.py on real,
+point-in-time CF-BRTI history; this module never fabricates that status.
 """
 import json
 import math
@@ -12,8 +12,9 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+from cf_brti import BRTIDataError, KalshiBRTIClient
+
 KALSHI_READ = "https://external-api-read.kalshi.com/trade-api/v2"
-COINBASE = "https://api.exchange.coinbase.com"
 USER_AGENT = "Kalshi-Control-Center/1.0"
 
 
@@ -48,7 +49,7 @@ def _best(values):
 
 
 def fair_yes_probability(spot, target, seconds_left, sigma_per_sqrt_second):
-    """Normal approximation to the 15m YES outcome; a model estimate, not truth."""
+    """Exploratory normal approximation; not a calibrated probability."""
     if seconds_left <= 0 or sigma_per_sqrt_second <= 0:
         raise ValueError("Positive time remaining and volatility are required.")
     horizon = max(seconds_left - 40.0, 1.0)
@@ -63,9 +64,8 @@ def _get_current_market(now=None):
         "series_ticker": "KXBTC15M", "status": "open", "limit": 100
     })
     payload = _get_json(f"{KALSHI_READ}/markets?{query}")
-    markets = payload.get("markets", [])
     candidates = []
-    for market in markets:
+    for market in payload.get("markets", []):
         try:
             close_ts = _parse_time(market.get("close_time"))
             target = float(market.get("floor_strike"))
@@ -79,49 +79,72 @@ def _get_current_market(now=None):
     return market, close_ts, target
 
 
-def _coinbase_spot_and_volatility():
-    ticker = _get_json(f"{COINBASE}/products/BTC-USD/ticker")
-    spot = float(ticker["price"])
-    candles = _get_json(f"{COINBASE}/products/BTC-USD/candles?granularity=60")
-    closes = [float(row[4]) for row in sorted(candles, key=lambda row: row[0])[-61:]]
-    changes = [b - a for a, b in zip(closes, closes[1:])]
-    if len(changes) < 20:
-        raise PredictionDataError("Not enough one-minute BTC candles to estimate volatility.")
-    sigma = statistics.stdev(changes) / math.sqrt(60.0)
+def brti_features(ticks, target):
+    """Build causal short-horizon features from timestamped BRTI ticks."""
+    if len(ticks) < 60:
+        raise PredictionDataError("At least 60 fresh CF-BRTI observations are required.")
+    end_ms = ticks[-1]["time_ms"]
+    values = [row["value"] for row in ticks]
+    times = [row["time_ms"] for row in ticks]
+    spot = values[-1]
+
+    def prior_value(seconds):
+        cutoff = end_ms - seconds * 1000
+        eligible = [i for i, stamp in enumerate(times) if stamp <= cutoff]
+        if not eligible:
+            raise PredictionDataError(f"Insufficient BRTI history for {seconds}-second feature.")
+        return values[eligible[-1]]
+
+    p60, p180, p300 = prior_value(60), prior_value(180), prior_value(300)
+    recent = [(v2-v1) for v1, v2 in zip(values[-301:], values[-300:])]
+    if len(recent) < 30:
+        raise PredictionDataError("Insufficient BRTI returns to estimate volatility.")
+    sigma = statistics.stdev(recent)
     if not math.isfinite(sigma) or sigma <= 0:
-        raise PredictionDataError("BTC volatility estimate is invalid.")
-    return spot, sigma
+        raise PredictionDataError("CF-BRTI volatility estimate is invalid.")
+    return {
+        "spot": spot,
+        "sigma_per_sqrt_second": sigma,
+        "ret_1m": (spot / p60) - 1.0,
+        "ret_3m": (spot / p180) - 1.0,
+        "ret_5m": (spot / p300) - 1.0,
+        "vol_5m": sigma,
+        "spot_vs_open_bps": ((spot / target) - 1.0) * 10000.0,
+        "feature_asof_utc": datetime.fromtimestamp(end_ms / 1000, timezone.utc).isoformat(),
+    }
 
 
-def run_prediction():
+def run_prediction(brti_client=None):
     now = time.time()
     market, close_ts, target = _get_current_market(now)
-    spot, sigma = _coinbase_spot_and_volatility()
     seconds_left = close_ts - now
     if seconds_left <= 60:
         raise PredictionDataError("Current 15-minute window is in its final minute; prediction skipped.")
+    try:
+        ticks = (brti_client or KalshiBRTIClient()).latest_values()
+    except BRTIDataError as exc:
+        raise PredictionDataError(str(exc)) from None
+    features = brti_features(ticks, target)
+    spot, sigma = features["spot"], features["sigma_per_sqrt_second"]
+    if time.time() - ticks[-1]["time_ms"] / 1000 > 15:
+        raise PredictionDataError("CF-BRTI feed became stale during prediction; skipped.")
+
     book = _get_json(f"{KALSHI_READ}/markets/{urllib.parse.quote(market['ticker'], safe='')}/orderbook")
     orderbook = book.get("orderbook_fp") or book.get("orderbook") or {}
     yes_bid = _best(orderbook.get("yes_dollars") or orderbook.get("yes"))
     no_bid = _best(orderbook.get("no_dollars") or orderbook.get("no"))
     if yes_bid is None or no_bid is None:
-        raise PredictionDataError("Both YES and NO bids are required to calculate an executable midpoint.")
-    yes_ask = 1.0 - no_bid
-    if not (0 < yes_bid < 1 and 0 < yes_ask < 1 and yes_bid <= yes_ask):
+        raise PredictionDataError("Both YES and NO bids are required to calculate executable asks.")
+    yes_ask, no_ask = 1.0 - no_bid, 1.0 - yes_bid
+    if not (0 < yes_bid < 1 and 0 < yes_ask < 1 and 0 < no_ask < 1 and yes_bid <= yes_ask):
         raise PredictionDataError("Kalshi order book is crossed or has invalid prices.")
+
     fair = fair_yes_probability(spot, target, seconds_left, sigma)
     midpoint = (yes_bid + yes_ask) / 2.0
     edge = fair - midpoint
-    # Require a 3 percentage-point model/market gap before labeling an edge.
-    # This is a conservative research threshold, not a validated profitability claim.
-    if edge >= 0.03:
-        direction = "UP EDGE"
-    elif edge <= -0.03:
-        direction = "DOWN EDGE"
-    else:
-        direction = "NO CLEAR EDGE"
+    direction = "UP EDGE" if edge >= 0.03 else "DOWN EDGE" if edge <= -0.03 else "NO CLEAR EDGE"
     return {
-        "mode": "READ_ONLY_PREDICTION_TEST",
+        "mode": "READ_ONLY_BRTI_PREDICTION_TEST",
         "real_orders_sent": False,
         "series_ticker": "KXBTC15M",
         "market_ticker": market["ticker"],
@@ -129,17 +152,22 @@ def run_prediction():
         "close_time_utc": datetime.fromtimestamp(close_ts, timezone.utc).isoformat(),
         "seconds_left": round(seconds_left, 1),
         "target_price_usd": round(target, 2),
-        "coinbase_spot_usd": round(spot, 2),
+        "brti_spot_usd": round(spot, 2),
         "yes_bid": round(yes_bid, 4),
         "yes_ask": round(yes_ask, 4),
+        "no_ask": round(no_ask, 4),
         "market_midpoint_probability": round(midpoint, 4),
         "model_yes_probability": round(fair, 4),
         "model_minus_market": round(edge, 4),
         "direction": direction,
         "volatility_usd_per_sqrt_second": round(sigma, 6),
-        "data_sources": ["Kalshi public market/orderbook API", "Coinbase BTC-USD ticker and 1-minute candles"],
-        "settlement_basis_warning": "Kalshi settles against CF Benchmarks BRTI, not Coinbase spot. Coinbase is only a proxy; this estimate is not settlement-grade.",
-        "model_warning": "Exploratory normal-distribution model, not validated or backtested. No order recommendation and no orders submitted.",
+        "features": features,
+        "settlement_data_source": "CF_BRTI",
+        "data_sources": ["Kalshi public market/orderbook API", "Kalshi-authenticated CF Benchmarks BRTI values"],
+        "strategy_validation_status": "NOT_VALIDATED",
+        "strategy_validation_holdout_markets": 0,
+        "settlement_basis_warning": "BRTI is the official index feed; this snapshot's target approximation and normal model still require contract-level historical validation.",
+        "model_warning": "Live BRTI feed integration is active, but the statistical model is exploratory and has not passed the required 500+ holdout-market test. Automated order routing must skip.",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -148,13 +176,8 @@ if __name__ == "__main__":
     try:
         result = run_prediction()
     except PredictionDataError as exc:
-        # A scheduled snapshot can legitimately land in the final minute of a
-        # 15-minute contract. Report a structured skip instead of failing the
-        # entire hourly monitor; all other data errors remain visible failures.
-        if "final minute; prediction skipped" not in str(exc):
-            raise
         result = {
-            "mode": "READ_ONLY_PREDICTION_TEST",
+            "mode": "READ_ONLY_BRTI_PREDICTION_TEST",
             "status": "skipped",
             "reason": str(exc),
             "real_orders_sent": False,

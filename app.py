@@ -3,6 +3,7 @@ import hmac
 import json
 import os
 import time
+import threading
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 from paper_engine import PaperEngine, PaperOrder
 from btc_prediction import run_prediction, PredictionDataError
 from kalshi_demo import KalshiDemoClient, demo_status
+from demo_auto import run_demo_prediction_order
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 
@@ -323,12 +325,35 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response(200, private_account_snapshot())
         if self.path == "/api/demo/status":
             return self.json_response(200, demo_status())
+        if self.path == "/api/demo/auto/status":
+            enabled = os.environ.get("DEMO_AUTO_TRADING_ENABLED") == "1"
+            configured = bool(os.environ.get("LIVE_RISK_DB", "").startswith(("postgres://", "postgresql://")))
+            return self.json_response(200, {
+                "enabled": enabled,
+                "environment": "demo",
+                "demo_credentials_configured": bool(os.environ.get("KALSHI_DEMO_API_KEY_ID") and (os.environ.get("KALSHI_DEMO_PRIVATE_KEY") or os.environ.get("KALSHI_DEMO_PRIVATE_KEY_PATH"))),
+                "durable_risk_ledger_configured": configured,
+                "live_trading_enabled": os.environ.get("LIVE_TRADING_ENABLED") == "1",
+                "schedule": "hourly at UTC hour boundary",
+                "real_orders_sent": False,
+            })
         if self.path == "/api/demo/markets":
             try:
                 return self.json_response(200, {"markets": market_payload(KalshiDemoClient().public_markets())})
             except Exception as exc:
                 print("kalshi_demo_market_error", type(exc).__name__)
                 return self.json_response(502, {"error": "Kalshi Demo public market feed unavailable"})
+        demo_order_prefix = "/api/demo/orders/"
+        if self.path.startswith(demo_order_prefix) and self.path != "/api/demo/orders":
+            try:
+                order_id = urllib.parse.unquote(self.path[len(demo_order_prefix):].split("?", 1)[0])
+                result = KalshiDemoClient().get_order(order_id)
+                return self.json_response(200, {"environment": "demo", "order": result})
+            except ValueError as exc:
+                return self.json_response(400, {"error": str(exc)})
+            except Exception as exc:
+                print("kalshi_demo_order_read_error", type(exc).__name__)
+                return self.json_response(502, {"error": "Could not read Demo order; verify order ID and Demo authentication."})
         if self.path == "/api/demo/orders":
             try:
                 result = KalshiDemoClient().list_orders()
@@ -415,7 +440,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const cents=n=>(Number(n)/100).toLocaleString(undefined,{style:'currency',currency:'USD'});
 async function loadDemo(){try{const r=await fetch("/api/demo/status");const d=await r.json();$("demoStatus").textContent=d.key_type?"Detected key type: "+d.key_type+" · "+d.message:d.message;if(!d.authenticated){$("demoBalance").textContent="Not connected";$("demoPositions").textContent="—";}else{const b=d.balance||{};const v=b.balance_dollars??(b.balance!=null?(Number(b.balance)/100).toFixed(2):null);$("demoBalance").textContent=v==null?"—":"$"+Number(v).toFixed(2);$("demoPositions").textContent=Array.isArray(d.positions)?d.positions.length:"—";}const mr=await fetch("/api/demo/markets");if(!mr.ok)throw Error();const md=await mr.json();$("demoFeed").textContent="Demo public feed connected · "+md.markets.length+" open Demo markets.";}catch(e){$("demoFeed").textContent="Demo market feed unavailable; check Render logs.";}}
 async function loadDemoOrders(){
- try{const r=await fetch('/api/demo/orders');const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order history unavailable');const orders=d.orders||[];$('demoOrders').innerHTML=orders.map(o=>'<div class="metric"><b>'+esc(o.ticker||'')+'</b><small> '+esc(o.side||o.outcome_side||'')+' · '+esc(o.status||'')+' · filled '+esc(o.fill_count_fp??o.fill_count??'0')+' / remaining '+esc(o.remaining_count_fp??o.remaining_count??'0')+'</small>'+(o.order_id?'<button type="button" data-cancel="'+esc(o.order_id)+'">Cancel Demo order</button>':'')+'</div>').join('')||'No Demo orders returned.';$('demoOrders').querySelectorAll('[data-cancel]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Cancel this Demo order?'))return;const cr=await fetch('/api/demo/orders/'+encodeURIComponent(b.dataset.cancel),{method:'DELETE'});const cd=await cr.json();if(!cr.ok){$('demoOrderMsg').textContent=cd.error||'Cancel failed';return;}$('demoOrderMsg').textContent='Demo cancel request accepted.';await loadDemoOrders();}));}
+ try{const r=await fetch('/api/demo/orders');const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order history unavailable');const orders=d.orders||[];$('demoOrders').innerHTML=orders.map(o=>'<div class="metric"><b>'+esc(o.ticker||'')+'</b><small> '+esc(o.side||o.outcome_side||'')+' · '+esc(o.status||'')+' · filled '+esc(o.fill_count_fp??o.fill_count??'0')+' / remaining '+esc(o.remaining_count_fp??o.remaining_count??'0')+'</small>'+(o.order_id?'<button type="button" data-cancel="'+esc(o.order_id)+'" data-ticker="'+esc(o.ticker||'')+'">Cancel Demo order</button>':'')+'</div>').join('')||'No Demo orders returned.';$('demoOrders').querySelectorAll('[data-cancel]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Cancel this Demo order?'))return;const cr=await fetch('/api/demo/orders/'+encodeURIComponent(b.dataset.cancel)+'?market_ticker='+encodeURIComponent(b.dataset.ticker),{method:'DELETE'});const cd=await cr.json();if(!cr.ok){$('demoOrderMsg').textContent=cd.error||'Cancel failed';return;}$('demoOrderMsg').textContent='Demo cancel request accepted.';await loadDemoOrders();}));}
  catch(e){$('demoOrders').textContent='Demo order history unavailable. Check Demo key permissions.';}
 }
 $('demoOrder').addEventListener('submit',async e=>{e.preventDefault();const msg=$('demoOrderMsg');msg.textContent='Submitting Demo-only order…';try{const r=await fetch('/api/demo/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('demoTicker').value,outcome:$('demoOutcome').value,price_cents:Number($('demoPrice').value),count:1})});const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order rejected');msg.textContent='Demo order request accepted. Review fill and remaining quantity below.';msg.className='status ok';await loadDemoOrders();}catch(err){msg.textContent=err.message;msg.className='status bad';}});
@@ -503,6 +528,10 @@ refresh();setInterval(refresh,60000);
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
         try:
             data = self.read_json()
+            if self.path == "/api/demo/auto-trade/run":
+                result = run_demo_prediction_order()
+                status = 201 if result.get("status") == "submitted_demo" else 200
+                return self.json_response(status, result)
             if self.path == "/api/demo/orders":
                 result = KalshiDemoClient().create_order(
                     data.get("ticker"), data.get("outcome"),
@@ -535,9 +564,11 @@ refresh();setInterval(refresh,60000);
         prefix = "/api/demo/orders/"
         if not self.path.startswith(prefix):
             return self.json_response(404, {"error":"Not found"})
-        order_id = urllib.parse.unquote(self.path[len(prefix):].split("?", 1)[0])
+        parsed = urllib.parse.urlsplit(self.path)
+        order_id = urllib.parse.unquote(parsed.path[len(prefix):])
+        ticker = urllib.parse.parse_qs(parsed.query).get("market_ticker", [""])[0]
         try:
-            result = KalshiDemoClient().cancel_order(order_id)
+            result = KalshiDemoClient().cancel_order(order_id, ticker)
             return self.json_response(200, {"environment":"demo", "real_money":False, "result":result})
         except ValueError as exc:
             return self.json_response(400, {"error":str(exc)})
@@ -548,6 +579,28 @@ refresh();setInterval(refresh,60000);
     def log_message(self, fmt, *args):
         print("http", self.address_string(), fmt % args)
 
+def start_demo_hourly_scheduler():
+    """Run Demo-only prediction workflow hourly when explicitly enabled."""
+    if os.environ.get("DEMO_AUTO_TRADING_ENABLED") != "1":
+        return
+    def worker():
+        while True:
+            delay = 3600 - (time.time() % 3600)
+            time.sleep(delay)
+            try:
+                result = run_demo_prediction_order()
+                print("demo_hourly_workflow", json.dumps({
+                    "status": result.get("status"),
+                    "ticker": result.get("ticker"),
+                    "outcome": result.get("outcome"),
+                    "order_id": result.get("order_id"),
+                }))
+            except Exception as exc:
+                print("demo_hourly_workflow_error", type(exc).__name__)
+    threading.Thread(target=worker, name="demo-hourly-predict-order", daemon=True).start()
+
+
 if __name__ == "__main__":
+    start_demo_hourly_scheduler()
     port = int(os.environ.get("PORT", "10000"))
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

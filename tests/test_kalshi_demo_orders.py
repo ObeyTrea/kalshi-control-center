@@ -52,8 +52,11 @@ class DemoOrderTests(unittest.TestCase):
         self.client.list_orders()
         self.assertTrue(self.requests[-1].full_url.startswith(DEMO_READ_BASE))
         self.assertEqual(self.requests[-1].method, "GET")
-        self.client.cancel_order("abc-123")
-        self.assertEqual(self.requests[-1].full_url, DEMO_TRADE_BASE + "/portfolio/events/orders/abc-123")
+        self.client.get_order("abc-123")
+        self.assertEqual(self.requests[-1].full_url, DEMO_READ_BASE + "/portfolio/orders/abc-123")
+        self.assertEqual(self.requests[-1].method, "GET")
+        self.client.cancel_order("abc-123", "KXBTC15M-TEST")
+        self.assertEqual(self.requests[-1].full_url, DEMO_TRADE_BASE + "/portfolio/events/orders/abc-123?market_ticker=KXBTC15M-TEST")
         self.assertEqual(self.requests[-1].method, "DELETE")
         self.assertTrue(self.requests[-1].get_header("Kalshi-access-signature"))
 

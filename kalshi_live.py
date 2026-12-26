@@ -307,3 +307,88 @@ class KalshiLiveOrderClient:
             "accepted": True,
             "note": "Accepted is not the same as filled; reconcile fills and remaining_count.",
         }
+
+
+    def place_no_bid(self, ticker: str, price_cents: int, count: str | int | Decimal = "1.00",
+                     client_order_id: str | None = None) -> dict:
+        """Buy NO with a bounded YES-book ask; price_cents is the NO cost in cents."""
+        _, _, db_path, max_trade, daily_cap = self._config()
+        if not isinstance(ticker, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{3,128}", ticker):
+            raise ValueError("Invalid market ticker.")
+        if "BTC" not in ticker.upper() or not ("15M" in ticker.upper() or "15-MIN" in ticker.upper()):
+            raise ValueError("This executor is restricted to BTC 15-minute market tickers.")
+        if isinstance(price_cents, bool) or not isinstance(price_cents, int) or not 1 <= price_cents <= 99:
+            raise ValueError("price_cents must be an integer from 1 to 99.")
+        qty = _decimal(count, "count")
+        if qty <= 0 or qty > 50 or qty != qty.quantize(Decimal("0.01")):
+            raise ValueError("count must be greater than 0 and no more than 50, in 0.01 increments.")
+        cost_cents = int((qty * Decimal(price_cents)).to_integral_value(rounding=ROUND_CEILING))
+        if cost_cents <= 0 or cost_cents > max_trade:
+            raise RiskLimitError(f"Order cost {cost_cents} cents exceeds the 50-cent per-order cap.")
+        order_id = client_order_id or str(uuid.uuid4())
+        if not re.fullmatch(r"[-A-Za-z0-9_:+=/]{1,64}", order_id):
+            raise ValueError("client_order_id contains unsupported characters or is too long.")
+        ledger = DailyRiskLedger(db_path)
+        ledger.reserve(order_id, ticker, cost_cents, daily_cap)
+        body = {
+            "ticker": ticker,
+            "client_order_id": order_id,
+            "side": "ask",
+            "count": format(qty, ".2f"),
+            "price": f"{Decimal(100 - price_cents) / Decimal(100):.4f}",
+            "time_in_force": "immediate_or_cancel",
+            "self_trade_prevention_type": "taker_at_cross",
+            "post_only": False,
+            "cancel_order_on_pause": True,
+            "reduce_only": False,
+        }
+        try:
+            result = self._request("POST", ORDER_PATH, body)
+        except Exception as exc:
+            try:
+                ledger.mark_outcome(order_id, "unknown", response_json={"error_type": type(exc).__name__})
+            except Exception:
+                pass
+            raise
+        if not result.get("order_id"):
+            try:
+                ledger.mark_outcome(order_id, "unknown", response_json={"response": result})
+            except Exception:
+                pass
+            raise KalshiAPIError("Kalshi did not return an order_id; reconcile account orders.")
+        ledger.mark_outcome(
+            order_id, "accepted", exchange_order_id=str(result["order_id"]),
+            filled_count=str(result.get("fill_count", "0")),
+            remaining_count=str(result.get("remaining_count", "")) or None,
+            response_json=result,
+        )
+        return {
+            "order_id": result["order_id"],
+            "client_order_id": result.get("client_order_id", order_id),
+            "outcome": "no",
+            "fill_count": result.get("fill_count", "unknown"),
+            "remaining_count": result.get("remaining_count", "unknown"),
+            "accepted": True,
+            "note": "Accepted is not the same as filled; reconcile fills and remaining_count.",
+        }
+
+    def get_order(self, order_id: str) -> dict:
+        """Fetch one order for reconciliation; never assumes acceptance means a fill."""
+        self._config()
+        if not isinstance(order_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{8,64}", order_id):
+            raise ValueError("Invalid Kalshi order ID.")
+        return self._request("GET", f"/trade-api/v2/portfolio/orders/{order_id}")
+
+    def cancel_order(self, order_id: str, ticker: str) -> dict:
+        """Cancel an order by ID, routing to its exchange shard using the market ticker."""
+        self._config()
+        if not isinstance(order_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{8,64}", order_id):
+            raise ValueError("Invalid Kalshi order ID.")
+        if not isinstance(ticker, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{3,128}", ticker):
+            raise ValueError("A valid market ticker is required for shard-aware cancellation.")
+        result = self._request("DELETE", f"/trade-api/v2/portfolio/events/orders/{order_id}?market_ticker={ticker}")
+        return {
+            "order_id": order_id,
+            "cancel_response": result,
+            "note": "Cancellation does not reverse fills already executed; reconcile fills and remaining quantity.",
+        }

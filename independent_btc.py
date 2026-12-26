@@ -175,7 +175,7 @@ def run_independent_prediction():
         "directional_score": round(features["directional_score"], 4),
         "max_position_cost_cents": 50,
         "daily_risk_cap_cents": 200,
-        "schedule": "hourly",
+        "schedule": "every_15_minutes",
         "features": features,
         "settlement_basis": "NOT THE KALSHI SETTLEMENT BENCHMARK",
         "strategy_validation_status": "NOT_VALIDATED",

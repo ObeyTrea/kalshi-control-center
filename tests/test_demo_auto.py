@@ -57,6 +57,9 @@ def prediction():
         "close_time_utc": "2026-12-26T03:15:00+00:00",
         "seconds_left": 300,
         "model_yes_probability": 0.80,
+        "settlement_data_source": "CF_BRTI",
+        "strategy_validation_status": "PASS",
+        "strategy_validation_holdout_markets": 500,
         "yes_bid": 0.40,
         "yes_ask": 0.42,
     }

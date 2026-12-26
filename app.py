@@ -15,6 +15,7 @@ from independent_btc import run_independent_prediction, IndependentSignalError
 from btc_reference_benchmark import build_reference_benchmark, record_reference_snapshot, ReferenceBenchmarkError
 from kalshi_demo import KalshiDemoClient, demo_status
 from demo_auto import run_demo_prediction_order, reconcile_demo_orders
+from kalshi_live import KalshiLiveOrderClient
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 

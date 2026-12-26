@@ -178,7 +178,8 @@ def production_readiness_snapshot():
     try:
         ledger = durable_ledger_status()
     except Exception as exc:
-        print("live_readiness_ledger_error", type(exc).__name__)        ledger = {"connected": False, "configured": bool(os.environ.get("LIVE_RISK_DB"))}
+        print("live_readiness_ledger_error", type(exc).__name__)
+        ledger = {"connected": False, "configured": bool(os.environ.get("LIVE_RISK_DB"))}
 
     risk_caps = (
         os.environ.get("LIVE_MAX_TRADE_CENTS") == "50"
@@ -357,7 +358,8 @@ class Handler(BaseHTTPRequestHandler):
                     "execution_allowed": False,
                     "real_orders_sent": False,
                 })
-            except Exception as exc:                print("btc_reference_benchmark_error", type(exc).__name__)
+            except Exception as exc:
+                print("btc_reference_benchmark_error", type(exc).__name__)
                 return self.json_response(502, {
                     "error": "Independent BTC reference benchmark unavailable",
                     "execution_allowed": False,
@@ -543,7 +545,8 @@ async function loadAccount(){
 }
 async function loadLiveReadiness(){
  try{
-  const r=await fetch('/api/live-readiness');const d=await r.json();  const blockers=d.blockers||[];
+  const r=await fetch('/api/live-readiness');const d=await r.json();
+  const blockers=d.blockers||[];
   $('liveReadinessDetails').textContent=d.ready_for_live_trading
    ? 'Pre-release checks passed. Emergency stop and live switch remain locked until a separate controlled release.'
    : 'NOT READY · '+blockers.join(' · ');

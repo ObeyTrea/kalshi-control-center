@@ -143,7 +143,7 @@ def build_reference_benchmark(http_get=None, now=None):
 def record_reference_snapshot(snapshot, database_url=None, connect=None):
     """Persist immutable benchmark snapshots to the dedicated validation database."""
     url = database_url if database_url is not None else validation_database_url()
-    if not url.startswith(("postgres://", "postgresql://")):
+    if not url or not url.startswith(("postgres://", "postgresql://")):
         return False
     if connect is None:
         import psycopg
@@ -183,7 +183,7 @@ def record_reference_snapshot(snapshot, database_url=None, connect=None):
 
 def benchmark_storage_status(database_url=None, connect=None):
     url = database_url if database_url is not None else validation_database_url()
-    if not url.startswith(("postgres://", "postgresql://")):
+    if not url or not url.startswith(("postgres://", "postgresql://")):
         return {"configured": False, "stored_snapshots": 0, "execution_allowed": False}
     if connect is None:
         import psycopg

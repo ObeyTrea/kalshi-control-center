@@ -31,6 +31,35 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
         self.assertEqual(parsed.path, "/trade-api/v2/markets")
         self.assertEqual(parse_qs(parsed.query), {"limit": ["100"], "status": ["open"]})
 
+    @patch.dict("os.environ", {
+        "KALSHI_ENV": "production",
+        "LIVE_MAX_TRADE_CENTS": "50",
+        "LIVE_DAILY_RISK_CAP_CENTS": "200",
+        "LIVE_EMERGENCY_STOP": "ON",
+    }, clear=True)
+    @patch("app.production_key_status", return_value={"ready_to_test": True})
+    @patch("app.private_account_snapshot", return_value={"authenticated": True, "message": "read-only ok"})
+    @patch("app.durable_ledger_status", return_value={"connected": True, "configured": True})
+    def test_readiness_report_never_unlocks_live_trading(self, _ledger, _account, _key):
+        report = app.production_readiness_snapshot()
+        self.assertFalse(report["ready_for_live_trading"])
+        self.assertFalse(report["live_trading_enabled"])
+        self.assertTrue(report["checks"]["emergency_stop_active"])
+        self.assertFalse(report["checks"]["complete_yes_no_order_lifecycle"])
+        self.assertFalse(report["checks"]["strategy_validated_out_of_sample"])
+        self.assertTrue(report["checks"]["live_switch_disabled"])
+
+    @patch.dict("os.environ", {}, clear=True)
+    @patch("app.production_key_status", return_value={"ready_to_test": False})
+    @patch("app.private_account_snapshot", return_value={"authenticated": False})
+    @patch("app.durable_ledger_status", return_value={"connected": False, "configured": False})
+    def test_readiness_report_fails_closed_when_configuration_missing(self, _ledger, _account, _key):
+        report = app.production_readiness_snapshot()
+        self.assertFalse(report["ready_for_live_trading"])
+        self.assertFalse(report["live_trading_enabled"])
+        self.assertIn("risk_caps_configured", report["checks"])
+        self.assertGreater(len(report["blockers"]), 0)
+
     def test_no_order_submission_routes_or_real_order_calls(self):
         with open("app.py", encoding="utf-8") as source_file:
             handler_source = source_file.read().lower()
@@ -39,6 +68,8 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
         self.assertNotIn("external-api.kalshi.com/trade-api/v2/portfolio/events/orders", handler_source)
         self.assertNotIn("external-api.kalshi.com", handler_source)
         self.assertIn("real-money trading: disabled.", handler_source)
+        self.assertIn('self.path == "/api/live-readiness"', handler_source)
+        self.assertIn("checklivereadiness", handler_source)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Read-only hourly CF-BRTI observation collector; this module never places orders."""
+"""Read-only quarter-hour CF-BRTI observation collector; this module never places orders."""
 from __future__ import annotations
 
 import hashlib
@@ -18,7 +18,7 @@ from btc_storage import validation_database_url
 def storage_status(database_url=None, connect=None, expected_prediction=None, expected_benchmark=None):
     """Read back storage identity and persisted counts without exposing credentials."""
     url = database_url if database_url is not None else validation_database_url()
-    if not url.startswith(("postgres://", "postgresql://")):
+    if not url or not url.startswith(("postgres://", "postgresql://")):
         return {"configured": False, "status": "DATABASE_UNAVAILABLE", "execution_allowed": False}
     if connect is None:
         import psycopg

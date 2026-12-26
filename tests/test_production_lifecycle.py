@@ -103,6 +103,35 @@ class ProductionLifecycleTests(unittest.TestCase):
         self.assertFalse(result["orders_cancelled"])
         self.assertTrue(all(not path.startswith(("POST ", "DELETE ")) for path in calls))
 
+    def test_partial_cancel_reconciles_after_official_market_settlement(self):
+        update = reconcile_reservation(
+            reservation(), order(status="canceled", fill_count="0.40", remaining="0.60"),
+            [{"order_id": "kalshi-order-001", "ticker": TICKER, "count_fp": "0.40"}],
+            market("no"),
+        )
+        self.assertEqual(update["state"], "reconciled")
+        self.assertEqual(update["filled_count"], "0.40")
+
+    def test_restart_missing_order_stays_unknown_without_retrying_submission(self):
+        candidate = reservation()
+        updates = []
+
+        class Ledger:
+            def reconciliation_candidates(self):
+                return [candidate]
+            def mark_outcome(self, *args):
+                updates.append(args)
+
+        def private_get(path):
+            if path.startswith("/portfolio/orders?"):
+                return {"orders": [], "cursor": None}
+            raise AssertionError("fills or market must not be queried without a matched order")
+
+        result = run_production_reconciliation(private_get, Ledger())
+        self.assertEqual(result["states"]["unknown"], 1)
+        self.assertEqual(updates[0][1], "unknown")
+        self.assertFalse(result["orders_submitted"])
+
     def test_no_pending_reservations_performs_no_exchange_calls(self):
         class Ledger:
             def reconciliation_candidates(self):

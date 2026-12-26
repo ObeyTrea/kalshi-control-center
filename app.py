@@ -324,7 +324,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json_response(502, {"error": "Kalshi public market feed unavailable"})
         if self.path == "/api/btc/prediction-test":
             try:
-                return self.json_response(200, run_prediction())
+                prediction = run_prediction()
+                # Keep the primary CF-BRTI prediction stream in the same
+                # append-only research dataset as independent BTC snapshots.
+                # This records observations only; it never labels a trade or
+                # enables execution.
+                try:
+                    from btc_validation import record_observation
+                    prediction["observation_persisted"] = record_observation(prediction)
+                except Exception as persist_exc:
+                    print("btc_observation_persist_error", type(persist_exc).__name__)
+                    prediction["observation_persisted"] = False
+                return self.json_response(200, prediction)
             except (PredictionDataError, ValueError, KeyError) as exc:
                 return self.json_response(503, {"error": str(exc), "real_orders_sent": False})
             except Exception as exc:

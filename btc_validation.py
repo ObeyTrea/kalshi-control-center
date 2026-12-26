@@ -106,12 +106,36 @@ def validation_status(database_url=None, connect=None):
                 WHERE rn > n * 0.70
             """)
             holdout = cur.fetchone()[0]
+            # Count only markets in the chronological holdout that also have
+            # an explicit candidate side and a valid executable ask for that side.
+            # This is a sample-eligibility count, not a profitability claim.
             cur.execute("""
-                SELECT COUNT(DISTINCT market_ticker)
-                FROM btc_signal_observations
-                WHERE settlement_outcome IN ('yes','no')
-                  AND settlement_source = 'KALSHI_OFFICIAL'
-                  AND candidate_side IN ('yes','no')
+                WITH market_labels AS (
+                    SELECT market_ticker,
+                           MAX(generated_at_utc) AS last_observed_at,
+                           BOOL_OR(
+                               candidate_side = 'yes'
+                               AND yes_ask > 0 AND yes_ask < 1
+                               OR candidate_side = 'no'
+                               AND no_ask > 0 AND no_ask < 1
+                           ) AS has_qualifying_trade
+                    FROM btc_signal_observations
+                    WHERE settlement_outcome IN ('yes','no')
+                      AND settlement_source = 'KALSHI_OFFICIAL'
+                    GROUP BY market_ticker
+                ),
+                ranked AS (
+                    SELECT market_ticker, has_qualifying_trade,
+                           ROW_NUMBER() OVER (
+                               ORDER BY last_observed_at, market_ticker
+                           ) AS rn,
+                           COUNT(*) OVER () AS market_count
+                    FROM market_labels
+                )
+                SELECT COUNT(*) FILTER (
+                    WHERE rn > market_count * 0.70 AND has_qualifying_trade
+                )
+                FROM ranked
             """)
             trades = cur.fetchone()[0]
     # This collector alone does not claim P&L validation. A separately reviewed

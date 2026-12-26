@@ -43,7 +43,10 @@ class BtcValidationTests(unittest.TestCase):
         self.assertTrue(record_observation(prediction, "postgresql://test", self.connector))
         sql = " ".join(call[0] for call in self.connection.cur.calls)
         self.assertIn("INSERT INTO btc_signal_observations", sql)
-        self.assertNotIn("settlement_outcome", self.connection.cur.calls[1][0])
+        statements = [call[0] for call in self.connection.cur.calls]
+        self.assertEqual(statements[0], "SELECT pg_advisory_xact_lock(867530916)")
+        insert_sql = next(statement for statement in statements if "INSERT INTO btc_signal_observations" in statement)
+        self.assertNotIn("settlement_outcome", insert_sql)
 
     def test_missing_database_fails_closed(self):
         self.assertFalse(record_observation({}, database_url=""))
@@ -61,7 +64,8 @@ class BtcValidationTests(unittest.TestCase):
 
     def test_validation_uses_latest_preclose_official_observation_per_market(self):
         validation_status("postgresql://test", self.connector)
-        selection_query = self.connection.cur.calls[0][0]
+        selection_query = next(call[0] for call in self.connection.cur.calls
+                               if "SELECT DISTINCT ON (market_ticker)" in call[0])
         self.assertIn("SELECT DISTINCT ON (market_ticker)", selection_query)
         self.assertIn("generated_at_utc < settlement_time_utc", selection_query)
         self.assertIn("settlement_source = 'KALSHI_OFFICIAL'", selection_query)

@@ -184,23 +184,36 @@ def run_live_prediction_order(readiness_provider, client_factory=None,
     }
 
 
+def seconds_until_next_quarter_hour(now=None):
+    """Seconds until the next UTC 00/15/30/45-minute boundary."""
+    now = datetime.now(timezone.utc) if now is None else now
+    if now.tzinfo is None:
+        raise ValueError("Scheduler time must be timezone-aware.")
+    now = now.astimezone(timezone.utc)
+    next_minute = ((now.minute // 15) + 1) * 15
+    boundary = now.replace(second=0, microsecond=0)
+    if next_minute == 60:
+        boundary = boundary.replace(minute=0) + timedelta(hours=1)
+    else:
+        boundary = boundary.replace(minute=next_minute)
+    return max(1.0, (boundary - now).total_seconds())
+
+
 def start_live_hourly_scheduler(readiness_provider):
-    """Start only when explicitly enabled; run once at each UTC hour boundary."""
+    """Start the fail-closed Production runner on each 15-minute UTC boundary."""
     if os.environ.get("LIVE_AUTO_TRADING_ENABLED") != "1":
         return None
 
     def worker():
         while True:
-            now = datetime.now(timezone.utc)
-            next_hour = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-            time.sleep(max(1.0, (next_hour - now).total_seconds()))
+            time.sleep(seconds_until_next_quarter_hour())
             try:
                 result = run_live_prediction_order(readiness_provider)
-                print("btc_live_hourly_execution", json.dumps(result, default=str), flush=True)
+                print("btc_live_quarter_hour_execution", json.dumps(result, default=str), flush=True)
             except Exception as exc:
-                print("btc_live_hourly_execution_error", type(exc).__name__, flush=True)
+                print("btc_live_quarter_hour_execution_error", type(exc).__name__, flush=True)
 
     import threading
-    thread = threading.Thread(target=worker, name="btc-live-hourly-execution", daemon=True)
+    thread = threading.Thread(target=worker, name="btc-live-quarter-hour-execution", daemon=True)
     thread.start()
     return thread

@@ -20,8 +20,8 @@ USER_AGENT = "BTC-Sentinel-Official-Settlement-Collector/1.0"
 
 
 def _db_url():
-    value = os.environ.get("LIVE_RISK_DB", "").strip()
-    return value if value.startswith(("postgres://", "postgresql://")) else None
+    from btc_storage import validation_database_url
+    return validation_database_url()
 
 
 def _fetch_page(path, params):

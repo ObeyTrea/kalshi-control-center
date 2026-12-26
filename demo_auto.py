@@ -56,13 +56,15 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
 
     outcome, ask, edge = max(choices, key=lambda row: row[2])
     price_cents = int((ask * 100).to_integral_value(rounding=ROUND_CEILING))
-    if not 1 <= price_cents <= MAX_ORDER_CENTS:
-        return {"status": "skipped", "reason": "Executable price exceeds the 50-cent per-order cap.", "prediction": result, "real_orders_sent": False}
+    fee_buffer_cents = 5
+    reserved_risk_cents = price_cents + fee_buffer_cents
+    if not 1 <= price_cents <= MAX_ORDER_CENTS - fee_buffer_cents:
+        return {"status": "skipped", "reason": "Executable price plus the conservative 5-cent fee reserve exceeds the 50-cent per-order cap.", "prediction": result, "real_orders_sent": False}
     ticker = str(result["market_ticker"])
     client_order_id = _client_order_id(ticker, str(result["close_time_utc"]))
     ledger = DailyRiskLedger(database_url)
     try:
-        ledger.reserve(client_order_id, ticker, price_cents, DAILY_CAP_CENTS)
+        ledger.reserve(client_order_id, ticker, reserved_risk_cents, DAILY_CAP_CENTS)
     except RiskLimitError as exc:
         return {"status": "risk_blocked", "reason": str(exc), "prediction": result, "real_orders_sent": False}
     except Exception:
@@ -83,6 +85,7 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None):
             "ticker": ticker,
             "outcome": outcome,
             "price_cents": price_cents,
+            "reserved_risk_cents": reserved_risk_cents,
             "estimated_edge": str(edge),
             "order_id": order_id,
             "filled_count": filled,

@@ -99,6 +99,15 @@ def choose_bias(features, min_score=MIN_EDGE_SCORE):
     return "NO_CLEAR_BIAS"
 
 
+def candidate_side(bias):
+    """Map directional bias to the KXBTC15M YES/NO label; never authorizes execution."""
+    if bias == "UP_BIAS":
+        return "yes"
+    if bias == "DOWN_BIAS":
+        return "no"
+    return None
+
+
 def _get_json(url, timeout=12):
     req = urllib.request.Request(url, headers={
         "Accept": "application/json", "User-Agent": USER_AGENT
@@ -162,7 +171,11 @@ def run_independent_prediction():
         "target_price_usd": strike,
         "yes_bid": yes_bid, "yes_ask": yes_ask, "no_bid": no_bid, "no_ask": no_ask,
         "directional_bias": bias,
+        "candidate_side": candidate_side(bias),
         "directional_score": round(features["directional_score"], 4),
+        "max_position_cost_cents": 100,
+        "daily_risk_cap_cents": 200,
+        "schedule": "hourly",
         "features": features,
         "settlement_basis": "NOT THE KALSHI SETTLEMENT BENCHMARK",
         "strategy_validation_status": "NOT_VALIDATED",

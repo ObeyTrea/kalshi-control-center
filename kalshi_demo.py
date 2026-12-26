@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+from decimal import Decimal
 import os
 import time
 from pathlib import Path
@@ -132,11 +133,16 @@ class KalshiDemoClient:
         if not isinstance(client_order_id, str) or not __import__("re").fullmatch(r"[-A-Za-z0-9_:+=/]{1,64}", client_order_id):
             raise ValueError("client_order_id contains unsupported characters or is too long.")
         payload = {
-            "ticker": ticker.strip(), "side": "bid" if outcome == "yes" else "ask",
-            "count": str(count), "price": f"0.{yes_price:02d}",
-            "time_in_force": "immediate_or_cancel", "post_only": False,
-            "cancel_order_on_pause": True,
+            "ticker": ticker.strip(),
             "client_order_id": client_order_id,
+            "side": "bid" if outcome == "yes" else "ask",
+            "count": f"{Decimal(count):.2f}",
+            "price": f"{Decimal(yes_price) / Decimal(100):.4f}",
+            "time_in_force": "immediate_or_cancel",
+            "self_trade_prevention_type": "taker_at_cross",
+            "post_only": False,
+            "cancel_order_on_pause": True,
+            "reduce_only": False,
         }
         return self._request("/portfolio/events/orders", authenticated=True, method="POST", payload=payload)
 

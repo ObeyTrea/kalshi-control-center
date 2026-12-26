@@ -130,6 +130,34 @@ def start_production_readonly_verifier():
                      daemon=True).start()
 
 
+def start_production_reconciliation_worker():
+    """Reconcile existing Production reservations with read-only exchange state."""
+    def worker():
+        first = True
+        while True:
+            try:
+                database_url = os.environ.get("LIVE_RISK_DB", "").strip()
+                if not database_url.startswith(("postgres://", "postgresql://")):
+                    result = {"status": "DATABASE_UNAVAILABLE",
+                              "orders_submitted": False, "execution_allowed": False}
+                else:
+                    from kalshi_live import DailyRiskLedger
+                    from production_lifecycle import run_production_reconciliation
+                    ledger = DailyRiskLedger(database_url)
+                    result = run_production_reconciliation(kalshi_private_get, ledger)
+                if first or result.get("status") != "NO_PENDING_RESERVATIONS":
+                    print("kalshi_production_reconciliation",
+                          json.dumps(result, default=str), flush=True)
+                first = False
+            except Exception as exc:
+                print("kalshi_production_reconciliation_error",
+                      type(exc).__name__, flush=True)
+            time.sleep(60)
+
+    threading.Thread(target=worker, name="kalshi-production-reconciliation",
+                     daemon=True).start()
+
+
 def get_open_markets():
     query = urllib.parse.urlencode({"limit": 100, "status": "open"})
     req = urllib.request.Request(
@@ -767,6 +795,7 @@ def start_demo_hourly_scheduler():
 
 if __name__ == "__main__":
     start_production_readonly_verifier()
+    start_production_reconciliation_worker()
     start_official_settlement_collector()
     start_hourly_observation_collector()
     start_demo_reconciliation_worker()

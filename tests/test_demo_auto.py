@@ -32,8 +32,8 @@ def prediction():
         "close_time_utc": "2026-12-26T03:15:00+00:00",
         "seconds_left": 300,
         "model_yes_probability": 0.80,
-        "yes_bid": 0.70,
-        "yes_ask": 0.72,
+        "yes_bid": 0.40,
+        "yes_ask": 0.42,
     }
 
 
@@ -53,8 +53,8 @@ class DemoAutoTests(unittest.TestCase):
         self.assertEqual(result["status"], "submitted_demo")
         self.assertEqual(result["environment"], "demo")
         self.assertFalse(result["real_orders_sent"])
-        self.assertEqual(self.client.calls[0][0], ("KXBTC15M-TEST", "yes", 72, 1))
-        self.assertLessEqual(result["price_cents"], 50) if result["price_cents"] <= 50 else self.assertEqual(result["status"], "skipped")
+        self.assertEqual(self.client.calls[0][0], ("KXBTC15M-TEST", "yes", 42, 1))
+        self.assertLessEqual(result["price_cents"], 50)
 
     def test_disabled_by_default(self):
         env = dict(self.env)

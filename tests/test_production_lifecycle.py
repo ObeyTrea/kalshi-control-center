@@ -1,6 +1,6 @@
 import unittest
 
-from production_lifecycle import reconcile_reservation, run_production_reconciliation
+from production_lifecycle import _find_order, reconcile_reservation, run_production_reconciliation
 
 
 TICKER = "KXBTC15M-TEST-00"
@@ -131,6 +131,60 @@ class ProductionLifecycleTests(unittest.TestCase):
         self.assertEqual(result["states"]["unknown"], 1)
         self.assertEqual(updates[0][1], "unknown")
         self.assertFalse(result["orders_submitted"])
+
+    def test_direct_order_lookup_server_error_does_not_fall_back_to_history(self):
+        candidate = dict(reservation(), exchange_order_id="kalshi-order-001")
+        calls = []
+
+        class ApiError(Exception):
+            code = 500
+
+        def private_get(path):
+            calls.append(path)
+            raise ApiError("server error")
+
+        with self.assertRaises(ApiError):
+            _find_order(private_get, candidate)
+        self.assertEqual(calls, ["/portfolio/orders/kalshi-order-001"])
+
+    def test_direct_order_lookup_404_falls_back_to_client_order_history(self):
+        candidate = dict(reservation(), exchange_order_id="kalshi-order-001")
+        calls = []
+
+        class NotFound(Exception):
+            code = 404
+
+        def private_get(path):
+            calls.append(path)
+            if path == "/portfolio/orders/kalshi-order-001":
+                raise NotFound("not found")
+            if path.startswith("/portfolio/orders?"):
+                return {"orders": [order()], "cursor": None}
+            raise AssertionError("unexpected request: " + path)
+
+        found = _find_order(private_get, candidate)
+        self.assertEqual(found["order_id"], "kalshi-order-001")
+        self.assertEqual(len(calls), 2)
+
+    def test_fill_with_missing_or_wrong_market_identity_fails_closed(self):
+        update = reconcile_reservation(
+            reservation(), order(),
+            [{"order_id": "kalshi-order-001", "count_fp": "1.00"}],
+            market("yes"),
+        )
+        self.assertEqual(update["state"], "unknown")
+        self.assertEqual(update["response_json"]["reconciliation"]["status"],
+                         "fill_identity_mismatch")
+
+    def test_fill_count_must_match_exchange_report_exactly(self):
+        update = reconcile_reservation(
+            reservation(), order(fill_count="1.01"),
+            [{"order_id": "kalshi-order-001", "ticker": TICKER, "count_fp": "1.00"}],
+            market("yes"),
+        )
+        self.assertEqual(update["state"], "unknown")
+        self.assertEqual(update["response_json"]["reconciliation"]["status"],
+                         "fill_count_mismatch")
 
     def test_no_pending_reservations_performs_no_exchange_calls(self):
         class Ledger:

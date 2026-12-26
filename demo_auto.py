@@ -105,3 +105,28 @@ def run_demo_prediction_order(environ=None, prediction_fn=None, client=None, lif
         except Exception:
             pass
         return {"status": "unknown_outcome", "reason": "Demo order outcome is unknown. Reconcile before retrying.", "real_orders_sent": False, "ticker": ticker, "client_order_id": client_order_id}
+
+
+
+def reconcile_demo_orders(environ=None, client=None, lifecycle_store=None):
+    """Recover all durable Demo intents after restart; never creates an order."""
+    env = environ if environ is not None else os.environ
+    database_url = env.get("LIVE_RISK_DB", "").strip()
+    if not database_url.startswith(("postgres://", "postgresql://")):
+        return {"status": "blocked", "reason": "Durable PostgreSQL unavailable.", "reconciled": 0}
+    api = client or KalshiDemoClient(env)
+    store = lifecycle_store or DemoLifecycleStore(database_url)
+    results = []
+    for record in store.pending():
+        try:
+            results.append(reconcile_one(api, store, record))
+        except Exception as exc:
+            # Keep the record unresolved and risk reserved; never resubmit.
+            try:
+                store.update(record["client_order_id"], state="unknown",
+                             snapshot={"reconciliation_error": type(exc).__name__})
+            except Exception:
+                pass
+            results.append({"client_order_id": record["client_order_id"],
+                            "state": "unknown", "retry_permitted": False})
+    return {"status": "complete", "reconciled": len(results), "orders": results}

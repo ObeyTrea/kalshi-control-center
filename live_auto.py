@@ -128,6 +128,13 @@ def run_live_prediction_order(readiness_provider, client_factory=None,
             "orders_submitted": False,
             "execution_allowed": False,
         }
+    if prediction.get("settlement_data_source") != "CF_BRTI":
+        return {
+            "status": "BLOCKED_DATA_SOURCE",
+            "reason": "Only the official CF-BRTI reference may authorize a Production BTC order.",
+            "orders_submitted": False,
+            "execution_allowed": False,
+        }
     if prediction.get("status") != "PREDICTION_AVAILABLE":
         return {
             "status": "NO_EXECUTABLE_PREDICTION",

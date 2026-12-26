@@ -8,7 +8,9 @@ on:
       - "requirements.txt"
       - ".github/workflows/btc-hourly-readonly-monitor.yml"
   schedule:
-    - cron: "0 * * * *"
+    # Run five minutes past the hour so the nearest 15-minute market is not
+    # sampled in its final minute when contract windows align on quarter-hours.
+    - cron: "5 * * * *"
   workflow_dispatch:
 
 permissions:

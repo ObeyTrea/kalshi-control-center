@@ -136,6 +136,23 @@ def fee_cents(price):
     return math.ceil(FEE_RATE * price * (1.0-price) * 100.0 - 1e-12)
 
 
+def execution_cost(price, slippage_cents=1):
+    """Return conservative one-contract taker cost at the executable cent price."""
+    numeric_price = float(price)
+    if not math.isfinite(numeric_price) or not 0.01 <= numeric_price <= 0.99:
+        raise ValueError("price must be finite and between 0.01 and 0.99.")
+    if isinstance(slippage_cents, bool) or not isinstance(slippage_cents, int) or not 0 <= slippage_cents <= 10:
+        raise ValueError("slippage_cents must be an integer from 0 through 10.")
+    price_cents = math.ceil(numeric_price * 100.0 - 1e-12)
+    fee = fee_cents(price_cents / 100.0)
+    return {
+        "price_cents": price_cents,
+        "fee_cents": fee,
+        "slippage_cents": slippage_cents,
+        "all_in_cents": price_cents + fee + slippage_cents,
+    }
+
+
 def _auc(labels, probabilities):
     positives, negatives = sum(labels), len(labels) - sum(labels)
     if not positives or not negatives:

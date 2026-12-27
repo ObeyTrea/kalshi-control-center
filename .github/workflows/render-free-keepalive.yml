@@ -1,0 +1,34 @@
+name: Keep Render Free Service Awake
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-free-service-keepalive
+  cancel-in-progress: true
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Wake and verify the existing Render web service
+        shell: bash
+        run: |
+          url="https://kalshi-demo-monitor.onrender.com/healthz"
+          for attempt in $(seq 1 6); do
+            code="$(curl --silent --show-error --output /tmp/healthz.json --write-out '%{http_code}' --max-time 15 "$url" || true)"
+            if [ "$code" = "200" ] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/healthz.json; then
+              echo "Existing Render service is awake and healthy."
+              exit 0
+            fi
+            echo "Health check attempt $attempt returned HTTP $code; retrying."
+            sleep 5
+          done
+          echo "Render service did not return a healthy response after retries." >&2
+          exit 1

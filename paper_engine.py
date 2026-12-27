@@ -98,6 +98,30 @@ class PaperEngine:
                  row["fee_cents"], row["slippage_cents"],
                  row["price_cents"] * row["quantity"]))
 
+    def restore_from_neon(self):
+        """Restore the durable Neon paper ledger into the local engine after a restart."""
+        if not self.database_url:
+            return {"status": "local_only", "restored": 0}
+        with self._neon_connect() as db:
+            rows = db.execute("""SELECT local_trade_id, ticker, side, price_cents,
+                quantity, cost_cents, created_at, settled, pnl_cents, settled_at,
+                fee_cents, slippage_cents FROM paper_trade_ledger
+                WHERE source_store=%s ORDER BY local_trade_id""",
+                (self.source_store,)).fetchall()
+        restored = 0
+        with self._db() as local:
+            for row in rows:
+                created = int(row[6].timestamp())
+                settled_at = int(row[9].timestamp()) if row[9] else None
+                cur = local.execute("""INSERT OR IGNORE INTO trades
+                    (id,ticker,side,price_cents,quantity,cost_cents,created_at,
+                     settled,pnl_cents,settled_at,fee_cents,slippage_cents)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (row[0],row[1],row[2],row[3],row[4],row[5],created,
+                     int(row[7]),row[8],settled_at,row[10] or 0,row[11] or 0))
+                restored += max(cur.rowcount, 0)
+        return {"status": "restored", "restored": restored}
+
     def sync_to_neon(self):
         """Idempotently migrate every genuine local SQLite paper trade into Neon."""
         if not self.database_url:

@@ -6,13 +6,14 @@ import math
 import os
 from datetime import datetime
 
+from paper_automation import EDGE_THRESHOLDS, FEE_RATE
+from paper_engine import MAX_DAILY_LOSS_CENTS, MAX_TRADE_COST_CENTS
 
-FEE_RATE = 0.07
-EDGE_THRESHOLDS = (0.05, 0.055, 0.06, 0.07)
+
 MIN_EDGE_THRESHOLD = min(EDGE_THRESHOLDS)
 DEFAULT_SLIPPAGE_CENTS = 1
-MAX_ALL_IN_CENTS = 100000
-PAPER_DAILY_LOSS_LIMIT_CENTS = 10000
+MAX_ALL_IN_CENTS = MAX_TRADE_COST_CENTS
+PAPER_DAILY_LOSS_LIMIT_CENTS = MAX_DAILY_LOSS_CENTS
 
 
 def _parse_aware_timestamp(value):
@@ -32,8 +33,9 @@ def _valid_pre_settlement_quote(row):
     generated = _parse_aware_timestamp(row.get("generated_at_utc"))
     settlement = _parse_aware_timestamp(row.get("settlement_time_utc"))
     quote = _parse_aware_timestamp(row.get("quote_observed_at_utc"))
-    return bool(generated and settlement and quote
-                and quote <= generated < settlement)
+    feature_asof = _parse_aware_timestamp(row.get("feature_asof_utc"))
+    return bool(generated and settlement and quote and feature_asof
+                and feature_asof <= quote <= generated < settlement)
 
 
 def _database_url(environ=None):
@@ -224,7 +226,7 @@ def validation_status(database_url=None, connect=None):
         with db.cursor() as cur:
             cur.execute("""
                 SELECT DISTINCT ON (market_ticker)
-                    market_ticker, generated_at_utc, settlement_time_utc,
+                    market_ticker, generated_at_utc, feature_asof_utc, settlement_time_utc,
                     settlement_outcome, settlement_source, settled_at_utc,
                     yes_ask, no_ask, prediction_json
                 FROM btc_signal_observations
@@ -235,6 +237,7 @@ def validation_status(database_url=None, connect=None):
                   AND feature_asof_utc IS NOT NULL
                   AND feature_asof_utc <= generated_at_utc
                   AND prediction_json->>'quote_observed_at_utc' IS NOT NULL
+                  AND (prediction_json->>'quote_observed_at_utc')::timestamptz >= feature_asof_utc
                   AND (prediction_json->>'quote_observed_at_utc')::timestamptz <= generated_at_utc
                   AND (prediction_json->>'quote_observed_at_utc')::timestamptz < settlement_time_utc
                   AND yes_ask IS NOT NULL
@@ -254,12 +257,13 @@ def validation_status(database_url=None, connect=None):
 
     normalized = []
     for row in rows:
-        (ticker, generated, settlement_time, outcome, source, settled_at,
+        (ticker, generated, feature_asof, settlement_time, outcome, source, settled_at,
          yes_ask, no_ask, payload) = row
         payload = payload if isinstance(payload, dict) else {}
         normalized.append({
             "market_ticker": ticker,
             "generated_at_utc": generated,
+            "feature_asof_utc": feature_asof,
             "settlement_time_utc": settlement_time,
             "settled_at_utc": settled_at,
             "quote_observed_at_utc": payload.get("quote_observed_at_utc"),

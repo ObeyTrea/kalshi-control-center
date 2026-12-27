@@ -25,6 +25,7 @@ class PaperAutomationTests(unittest.TestCase):
             "yes_ask": 0.40,
             "no_ask": 0.61,
             "generated_at_utc": "2026-12-26T10:00:00+00:00",
+            "close_time_utc": "2026-12-26T10:05:00+00:00",
         }
         row.update(overrides)
         return row
@@ -49,6 +50,18 @@ class PaperAutomationTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "PAPER_SKIPPED_ALL_IN_COST_CAP")
         self.assertGreater(result["all_in_cost_cents"], 50)
+        self.assertEqual(self.engine.status()["paper_trades"], 0)
+
+    def test_prediction_at_or_after_settlement_is_never_qualified(self):
+        for timestamp in (
+            "2026-12-26T10:05:00+00:00",
+            "2026-12-26T10:06:00+00:00",
+            None,
+        ):
+            result = paper_trade_qualifying_prediction(
+                self.prediction(generated_at_utc=timestamp), self.engine
+            )
+            self.assertEqual(result["status"], "PAPER_SKIPPED_NON_PRE_SETTLEMENT_TIMESTAMP")
         self.assertEqual(self.engine.status()["paper_trades"], 0)
 
 

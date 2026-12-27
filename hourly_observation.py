@@ -185,6 +185,17 @@ def collect_hourly_observation(prediction_fn=None, record_fn=None):
 QUARTER_HOUR_COLLECTION_MINUTES = (10, 25, 40, 55)
 
 
+def seconds_since_latest_collection(now=None):
+    """Seconds since the most recent five-minutes-before-close collection slot."""
+    now = datetime.now(timezone.utc) if now is None else now.astimezone(timezone.utc)
+    minute_now = now.replace(second=0, microsecond=0)
+    for minutes_back in range(16):
+        candidate = minute_now - timedelta(minutes=minutes_back)
+        if candidate.minute in QUARTER_HOUR_COLLECTION_MINUTES:
+            return max(0.0, (now - candidate).total_seconds())
+    return None
+
+
 def seconds_until_next_collection(now=None):
     """Seconds until five minutes before the next UTC quarter-hour close."""
     now = datetime.now(timezone.utc) if now is None else now.astimezone(timezone.utc)
@@ -204,12 +215,21 @@ def start_quarter_hour_observation_collector():
         return
 
     def worker():
+        first_cycle = True
         while True:
-            delay = seconds_until_next_collection()
-            print(json.dumps({"event": "btc_quarter_hour_collector_waiting",
-                              "next_run_in_seconds": round(delay, 1),
-                              "schedule_minutes_utc": QUARTER_HOUR_COLLECTION_MINUTES}), flush=True)
-            time.sleep(max(1.0, delay))
+            since_slot = seconds_since_latest_collection()
+            if first_cycle and since_slot is not None and since_slot <= 120:
+                delay = 0.0
+                print(json.dumps({"event": "btc_quarter_hour_collector_startup_catchup",
+                                  "seconds_since_slot": round(since_slot, 1),
+                                  "schedule_minutes_utc": QUARTER_HOUR_COLLECTION_MINUTES}), flush=True)
+            else:
+                delay = seconds_until_next_collection()
+                print(json.dumps({"event": "btc_quarter_hour_collector_waiting",
+                                  "next_run_in_seconds": round(delay, 1),
+                                  "schedule_minutes_utc": QUARTER_HOUR_COLLECTION_MINUTES}), flush=True)
+                time.sleep(max(1.0, delay))
+            first_cycle = False
             benchmark_result = collect_reference_benchmark()
             print("btc_reference_benchmark", json.dumps(benchmark_result, default=str), flush=True)
             result = collect_hourly_observation()

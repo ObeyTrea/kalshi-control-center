@@ -53,6 +53,7 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
     if not math.isfinite(edge) or not math.isfinite(ask) or not ticker:
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
     directional_edge = edge if side == "yes" else -edge
+    signal_strength_score = max(1, min(999, int(round(abs(edge) * 999)))) if edge else 0
     qualifying_edge_tiers = [threshold for threshold in EDGE_THRESHOLDS
                              if directional_edge >= threshold]
     if directional_edge < MIN_EDGE_THRESHOLD:
@@ -91,6 +92,8 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
         "prediction_generated_at_utc": prediction.get("generated_at_utc"),
         "model_edge": edge,
         "directional_model_edge": directional_edge,
+        "signal_strength_score": signal_strength_score,
+        "signal_strength_scale": "1-999; absolute probability gap scaled linearly; not a percentage or calibrated confidence",
         "qualifying_edge_tiers": qualifying_edge_tiers,
         "minimum_edge_threshold": MIN_EDGE_THRESHOLD,
         "fee_rate": FEE_RATE,

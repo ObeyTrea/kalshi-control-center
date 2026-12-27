@@ -41,6 +41,17 @@ class PaperEngineSafetyTests(unittest.TestCase):
             with self.subTest(order=order), self.assertRaises(ValueError):
                 self.engine.place(order)
 
+    def test_fee_and_slippage_are_included_in_all_in_trade_cap_and_net_pnl(self):
+        result = self.engine.place(PaperOrder("TICKER-FEE", "yes", 25, 1, 2, 1))
+        self.assertEqual(result["contract_cost_cents"], 25)
+        self.assertEqual(result["all_in_cost_cents"], 28)
+        win = self.engine.settle("TICKER-FEE", "yes")
+        self.assertEqual(win["pnl_cents"], 72)
+
+    def test_fee_and_slippage_can_push_trade_over_fifty_cent_cap(self):
+        with self.assertRaisesRegex(ValueError, "all-in cost"):
+            self.engine.place(PaperOrder("TICKER-FEE", "yes", 48, 1, 2, 1))
+
     def test_daily_worst_case_loss_cap_blocks_additional_risk(self):
         self.engine.place(PaperOrder("TICKER-A", "yes", 50))
         self.engine.place(PaperOrder("TICKER-B", "yes", 50))

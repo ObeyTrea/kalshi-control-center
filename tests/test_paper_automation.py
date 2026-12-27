@@ -45,13 +45,13 @@ class PaperAutomationTests(unittest.TestCase):
         self.assertEqual(result["status"], "PAPER_SKIPPED_EDGE_BELOW_THRESHOLD")
         self.assertEqual(self.engine.status()["paper_trades"], 0)
 
-    def test_expensive_quote_is_skipped_including_fee_and_slippage(self):
+    def test_higher_quote_is_accepted_under_new_one_thousand_dollar_cap(self):
         result = paper_trade_qualifying_prediction(
-            self.prediction(yes_ask=0.49), self.engine
+            self.prediction(yes_ask=0.99), self.engine
         )
-        self.assertEqual(result["status"], "PAPER_SKIPPED_ALL_IN_COST_CAP")
-        self.assertGreater(result["all_in_cost_cents"], 50)
-        self.assertEqual(self.engine.status()["paper_trades"], 0)
+        self.assertEqual(result["status"], "PAPER_FILLED")
+        self.assertLessEqual(result["all_in_cost_cents"], 100000)
+        self.assertEqual(self.engine.status()["paper_trades"], 1)
 
     def test_missing_or_late_quote_timestamp_is_never_qualified(self):
         invalid_quotes = (

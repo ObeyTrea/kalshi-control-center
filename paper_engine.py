@@ -45,6 +45,7 @@ class PaperEngine:
                 db.execute("ALTER TABLE trades ADD COLUMN slippage_cents INTEGER NOT NULL DEFAULT 0")
         if self.database_url:
             self._ensure_neon_ledger()
+            self.restore_from_neon()
             self.sync_to_neon()
 
 

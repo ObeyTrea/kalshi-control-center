@@ -8,7 +8,9 @@ import base64
 import json
 import math
 import os
+import random
 import time
+from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -21,6 +23,29 @@ from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 BASE = "https://external-api-read.kalshi.com"
 PATH = "/trade-api/v2/cfbenchmarks/values"
 MAX_AGE_MS = 15_000
+MAX_HTTP_ATTEMPTS = 3
+MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def _retry_delay(error, attempt):
+    """Return a safe bounded delay for a transient upstream response."""
+    retry_after = error.headers.get("Retry-After") if error.headers else None
+    if retry_after:
+        try:
+            delay = float(retry_after)
+        except (TypeError, ValueError):
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                delay = (retry_at - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                delay = 0.0
+        if delay > MAX_RETRY_AFTER_SECONDS:
+            return None
+        if delay > 0:
+            return delay
+    return min(8.0, 2.0 ** attempt) + random.uniform(0.0, 0.25)
 
 
 class BRTIDataError(RuntimeError):
@@ -113,13 +138,28 @@ class KalshiBRTIClient:
             "KALSHI-ACCESS-SIGNATURE": signature,
             "User-Agent": "Kalshi-Control-Center/1.0",
         })
-        try:
-            with self.opener(request, timeout=15) as response:
-                body = json.loads(response.read().decode("utf-8"))
-        except HTTPError as exc:
-            if exc.code in (401, 403):
-                raise BRTIDataError("Kalshi rejected CF-BRTI access; verify API permissions and BRTI entitlement.") from None
-            raise BRTIDataError(f"Kalshi CF-BRTI request failed with HTTP {exc.code}.") from None
-        except (URLError, TimeoutError, OSError, ValueError):
-            raise BRTIDataError("Unable to retrieve CF-BRTI values from Kalshi.") from None
+        body = None
+        for attempt in range(MAX_HTTP_ATTEMPTS):
+            try:
+                with self.opener(request, timeout=15) as response:
+                    body = json.loads(response.read().decode("utf-8"))
+                break
+            except HTTPError as exc:
+                if exc.code in (401, 403):
+                    raise BRTIDataError("Kalshi rejected CF-BRTI access; verify API permissions and BRTI entitlement.") from None
+                if exc.code not in (429, 500, 502, 503, 504) or attempt == MAX_HTTP_ATTEMPTS - 1:
+                    remaining = exc.headers.get("X-RateLimit-Remaining") if exc.headers else None
+                    reset = exc.headers.get("X-RateLimit-Reset") if exc.headers else None
+                    detail = f"Kalshi CF-BRTI request failed with HTTP {exc.code} after {attempt + 1} attempt(s)."
+                    if remaining is not None or reset is not None:
+                        detail += f" Rate-limit remaining={remaining or 'unknown'}, reset={reset or 'unknown'}."
+                    raise BRTIDataError(detail) from None
+                delay = _retry_delay(exc, attempt)
+                if delay is None:
+                    raise BRTIDataError("Kalshi CF-BRTI rate limit requested a retry delay longer than the collector's 30-second safety window; skipped this collection slot.") from None
+                time.sleep(delay)
+            except (URLError, TimeoutError, OSError, ValueError):
+                raise BRTIDataError("Unable to retrieve CF-BRTI values from Kalshi.") from None
+        if body is None:
+            raise BRTIDataError("Kalshi CF-BRTI values were unavailable after retry handling.")
         return parse_values(body, now_ms=self.clock())

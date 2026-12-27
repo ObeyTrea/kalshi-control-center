@@ -8,6 +8,9 @@ def sample_row(index, *, outcome="yes", probability=0.90,
                data_source="CF_BRTI"):
     return {
         "market_ticker": f"KXBTC15M-TEST-{index:04d}",
+        "generated_at_utc": f"2026-01-{(index % 28) + 1:02d}T00:10:00+00:00",
+        "feature_asof_utc": f"2026-01-{(index % 28) + 1:02d}T00:09:58+00:00",
+        "quote_observed_at_utc": f"2026-01-{(index % 28) + 1:02d}T00:09:59+00:00",
         "settlement_time_utc": f"2026-01-{(index % 28) + 1:02d}T00:15:00+00:00",
         "settlement_outcome": outcome,
         "settlement_source": source,
@@ -36,12 +39,13 @@ class BTCObservationValidationTests(unittest.TestCase):
         self.assertEqual(result["qualifying_holdout_trades"], 0)
         self.assertIsNone(result["fee_and_slippage_adjusted_pnl_cents"])
 
-    def test_all_in_cost_must_stay_at_or_below_fifty_cents(self):
+    def test_all_in_cost_uses_one_thousand_dollar_paper_ceiling(self):
         rows = [sample_row(i, yes_ask=0.49, no_ask=0.51, probability=0.99)
                 for i in range(10)]
         result = evaluate_observations(rows)
-        self.assertEqual(result["qualifying_holdout_trades"], 0)
-        self.assertEqual(result["max_all_in_cost_cents_per_contract"], 50)
+        self.assertEqual(result["qualifying_holdout_trades"], 3)
+        self.assertEqual(result["fee_and_slippage_adjusted_pnl_cents"], 144)
+        self.assertEqual(result["max_all_in_cost_cents_per_contract"], 100000)
 
     def test_excludes_nonofficial_or_non_brti_rows(self):
         rows = [sample_row(0, source="MODEL_GUESS"),

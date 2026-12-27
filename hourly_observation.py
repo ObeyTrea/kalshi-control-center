@@ -103,18 +103,7 @@ def collect_reference_benchmark(benchmark_fn=None, record_fn=None):
     verified = storage.get("benchmark_write_verified") if storage else saved
     if saved and verify_runtime_storage and verified is not True:
         saved = False
-    paper_result = None
-    if saved:
-        try:
-            from paper_automation import paper_trade_qualifying_prediction
-            paper_result = paper_trade_qualifying_prediction(prediction)
-        except Exception as exc:
-            paper_result = {"status": "PAPER_AUTOMATION_ERROR", "error_type": type(exc).__name__,
-                            "real_order_sent": False}
-            print("btc_paper_automation_error", type(exc).__name__, flush=True)
     return {
-        "paper_trade": paper_result,
-        "status": "OBSERVATION_RECORDED" if saved else (
         "status": "BENCHMARK_RECORDED" if saved else ("BENCHMARK_WRITE_UNVERIFIED" if storage else "BENCHMARK_NOT_PERSISTED"),
         "benchmark_id": snapshot.get("benchmark_id"),
         "generated_at_utc": snapshot.get("generated_at_utc"),
@@ -171,7 +160,17 @@ def collect_hourly_observation(prediction_fn=None, record_fn=None):
     verified = storage.get("signal_write_verified") if storage else saved
     if saved and verify_runtime_storage and verified is not True:
         saved = False
+    paper_result = None
+    if saved:
+        try:
+            from paper_automation import paper_trade_qualifying_prediction
+            paper_result = paper_trade_qualifying_prediction(prediction)
+        except Exception as exc:
+            paper_result = {"status": "PAPER_AUTOMATION_ERROR", "error_type": type(exc).__name__,
+                            "real_order_sent": False}
+            print("btc_paper_automation_error", type(exc).__name__, flush=True)
     return {
+        "paper_trade": paper_result,
         "status": "OBSERVATION_RECORDED" if saved else ("OBSERVATION_WRITE_UNVERIFIED" if storage else "OBSERVATION_NOT_PERSISTED"),
         "market_ticker": prediction.get("market_ticker"),
         "observation_persisted": saved,

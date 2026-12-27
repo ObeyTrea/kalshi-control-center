@@ -38,6 +38,30 @@ class PaperAutomationTests(unittest.TestCase):
         self.assertFalse(result["real_order_sent"])
         self.assertEqual(self.engine.status()["paper_trades"], 1)
 
+    def test_edge_tiers_overlap_and_create_only_one_paper_trade(self):
+        cases = (
+            (0.052, [0.05]),
+            (0.058, [0.05, 0.055]),
+            (0.064, [0.05, 0.055, 0.06]),
+            (0.07, [0.05, 0.055, 0.06, 0.07]),
+        )
+        for edge, expected_tiers in cases:
+            with self.subTest(edge=edge):
+                result = paper_trade_qualifying_prediction(
+                    self.prediction(model_minus_market=edge), self.engine
+                )
+                self.assertEqual(result["status"], "PAPER_FILLED")
+                self.assertEqual(result["qualifying_edge_tiers"], expected_tiers)
+                self.assertEqual(self.engine.status()["paper_trades"], 1)
+                self.engine.settle("KXBTC15M-TEST", "yes")
+
+    def test_no_side_uses_absolute_directional_edge_for_tiers(self):
+        result = paper_trade_qualifying_prediction(
+            self.prediction(candidate_side="no", model_minus_market=-0.058), self.engine
+        )
+        self.assertEqual(result["status"], "PAPER_FILLED")
+        self.assertEqual(result["qualifying_edge_tiers"], [0.05, 0.055])
+
     def test_weak_edge_does_not_create_a_trade(self):
         result = paper_trade_qualifying_prediction(
             self.prediction(model_minus_market=0.04), self.engine

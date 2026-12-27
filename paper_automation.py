@@ -5,7 +5,7 @@ import json
 import math
 from datetime import datetime
 
-from paper_engine import PaperEngine, PaperOrder
+from paper_engine import MAX_TRADE_COST_CENTS, PaperEngine, PaperOrder
 
 EDGE_THRESHOLDS = (0.05, 0.055, 0.06, 0.07)
 MIN_EDGE_THRESHOLD = min(EDGE_THRESHOLDS)
@@ -68,11 +68,11 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
     fee_cents = _fee_cents(price_cents, quantity)
     slippage_cents = SLIPPAGE_CENTS_PER_CONTRACT * quantity
     all_in = price_cents * quantity + fee_cents + slippage_cents
-    if all_in > 100000:
+    if all_in > MAX_TRADE_COST_CENTS:
         return {
             "status": "PAPER_SKIPPED_ALL_IN_COST_CAP",
             "all_in_cost_cents": all_in,
-            "max_all_in_cost_cents": 100000,
+            "max_all_in_cost_cents": MAX_TRADE_COST_CENTS,
             "real_order_sent": False,
         }
 

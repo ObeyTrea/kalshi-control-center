@@ -7,7 +7,8 @@ from datetime import datetime
 
 from paper_engine import PaperEngine, PaperOrder
 
-EDGE_THRESHOLD = 0.07
+EDGE_THRESHOLDS = (0.05, 0.055, 0.06, 0.07)
+MIN_EDGE_THRESHOLD = min(EDGE_THRESHOLDS)
 SLIPPAGE_CENTS_PER_CONTRACT = 1
 FEE_RATE = 0.07
 
@@ -51,8 +52,14 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
     if not math.isfinite(edge) or not math.isfinite(ask) or not ticker:
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
-    if (side == "yes" and edge < EDGE_THRESHOLD) or (side == "no" and edge > -EDGE_THRESHOLD):
-        return {"status": "PAPER_SKIPPED_EDGE_BELOW_THRESHOLD", "real_order_sent": False}
+    directional_edge = edge if side == "yes" else -edge
+    signal_strength_score = max(1, min(999, int(round(abs(edge) * 999)))) if edge else 0
+    qualifying_edge_tiers = [threshold for threshold in EDGE_THRESHOLDS
+                             if directional_edge >= threshold]
+    if directional_edge < MIN_EDGE_THRESHOLD:
+        return {"status": "PAPER_SKIPPED_EDGE_BELOW_THRESHOLD",
+                "minimum_edge_threshold": MIN_EDGE_THRESHOLD,
+                "real_order_sent": False}
     if not 0.01 <= ask <= 0.99:
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
 
@@ -84,6 +91,11 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
         "status": "PAPER_FILLED",
         "prediction_generated_at_utc": prediction.get("generated_at_utc"),
         "model_edge": edge,
+        "directional_model_edge": directional_edge,
+        "signal_strength_score": signal_strength_score,
+        "signal_strength_scale": "1-999; absolute probability gap scaled linearly; not a percentage or calibrated confidence",
+        "qualifying_edge_tiers": qualifying_edge_tiers,
+        "minimum_edge_threshold": MIN_EDGE_THRESHOLD,
         "fee_rate": FEE_RATE,
         "real_order_sent": False,
     })

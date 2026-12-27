@@ -82,8 +82,24 @@ def fair_yes_probability(spot, target, seconds_left, sigma_per_sqrt_second):
 
 
 
+def signal_strength_score(edge):
+    """Map a nonzero absolute probability gap to a 1-999 research score.
+
+    This is a ranking scale, not a percentage, confidence probability, or
+    claim of expected return. Zero edge maps to zero (no directional signal).
+    """
+    if edge is None:
+        return 0
+    value = float(edge)
+    if not math.isfinite(value):
+        return 0
+    if value == 0:
+        return 0
+    return max(1, min(999, int(round(abs(value) * 999))))
+
+
 def candidate_side_from_edge(edge):
-    """Return a research candidate only when the model clears its edge threshold."""
+    """Return the established >=3 percentage-point paper research candidate."""
     if edge >= 0.03:
         return "yes"
     if edge <= -0.03:
@@ -204,6 +220,8 @@ def run_prediction(brti_client=None):
         "market_midpoint_probability": round(midpoint, 4) if midpoint is not None else None,
         "model_yes_probability": round(fair, 4),
         "model_minus_market": round(edge, 4) if edge is not None else None,
+        "signal_strength_score": signal_strength_score(edge),
+        "signal_strength_scale": "1-999; absolute probability gap scaled linearly; not a percentage or calibrated confidence",
         "direction": direction,
         # One-sided books are saved for research but are never trade candidates.
         "candidate_side": candidate_side,

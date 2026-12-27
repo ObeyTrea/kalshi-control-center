@@ -47,6 +47,14 @@ class PredictionMathTests(unittest.TestCase):
                 "no_dollars": [["0.0500", "100.00"]],
             })
 
+    def test_signal_strength_score_covers_one_to_999_without_calling_it_percent(self):
+        from btc_prediction import signal_strength_score
+        self.assertEqual(signal_strength_score(0), 0)
+        self.assertEqual(signal_strength_score(0.001), 1)
+        self.assertEqual(signal_strength_score(-0.5), 500)
+        self.assertEqual(signal_strength_score(1.0), 999)
+        self.assertEqual(signal_strength_score(None), 0)
+
     def test_candidate_side_requires_minimum_edge(self):
         from btc_prediction import candidate_side_from_edge
         self.assertEqual(candidate_side_from_edge(0.03), "yes")

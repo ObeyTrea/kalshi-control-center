@@ -23,7 +23,7 @@ class PaperOrder:
 class PaperEngine:
     def __init__(self, db_path=DB_PATH, database_url=None):
         self.db_path = db_path
-        self.database_url = (database_url or os.environ.get("LIVE_RISK_DB", "")).strip()
+        self.database_url = (database_url or os.environ.get("BTC_VALIDATION_DB", "") or os.environ.get("LIVE_RISK_DB", "")).strip()
         self.source_store = os.environ.get("PAPER_SOURCE_ID", "kalshi-demo-monitor")
         with self._db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS trades (

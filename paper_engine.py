@@ -17,6 +17,8 @@ class PaperOrder:
     side: str
     price_cents: int
     quantity: int = 1
+    fee_cents: int = 0
+    slippage_cents: int = 0
 
 class PaperEngine:
     def __init__(self, db_path=DB_PATH, database_url=None):
@@ -30,11 +32,17 @@ class PaperEngine:
                 price_cents INTEGER NOT NULL, quantity INTEGER NOT NULL,
                 cost_cents INTEGER NOT NULL, created_at INTEGER NOT NULL,
                 settled INTEGER NOT NULL DEFAULT 0, pnl_cents INTEGER NOT NULL DEFAULT 0,
-                settled_at INTEGER
+                settled_at INTEGER,
+                fee_cents INTEGER NOT NULL DEFAULT 0,
+                slippage_cents INTEGER NOT NULL DEFAULT 0
             )""")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(trades)")}
             if "settled_at" not in columns:
                 db.execute("ALTER TABLE trades ADD COLUMN settled_at INTEGER")
+            if "fee_cents" not in columns:
+                db.execute("ALTER TABLE trades ADD COLUMN fee_cents INTEGER NOT NULL DEFAULT 0")
+            if "slippage_cents" not in columns:
+                db.execute("ALTER TABLE trades ADD COLUMN slippage_cents INTEGER NOT NULL DEFAULT 0")
         if self.database_url:
             self._ensure_neon_ledger()
             self.sync_to_neon()
@@ -62,6 +70,9 @@ class PaperEngine:
                 mirrored_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 PRIMARY KEY (source_store, local_trade_id)
             )""")
+            db.execute("ALTER TABLE paper_trade_ledger ADD COLUMN IF NOT EXISTS fee_cents INTEGER NOT NULL DEFAULT 0")
+            db.execute("ALTER TABLE paper_trade_ledger ADD COLUMN IF NOT EXISTS slippage_cents INTEGER NOT NULL DEFAULT 0")
+            db.execute("ALTER TABLE paper_trade_ledger ADD COLUMN IF NOT EXISTS contract_cost_cents INTEGER NOT NULL DEFAULT 0")
 
     def _mirror_trade(self, row):
         created = datetime.fromtimestamp(row["created_at"], timezone.utc)
@@ -70,17 +81,22 @@ class PaperEngine:
         with self._neon_connect() as db:
             db.execute("""INSERT INTO paper_trade_ledger
                 (source_store, local_trade_id, ticker, side, price_cents,
-                 quantity, cost_cents, created_at, settled, pnl_cents, settled_at, mirrored_at)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
+                 quantity, cost_cents, created_at, settled, pnl_cents, settled_at,
+                 fee_cents, slippage_cents, contract_cost_cents, mirrored_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
                 ON CONFLICT (source_store, local_trade_id) DO UPDATE SET
                  ticker=EXCLUDED.ticker, side=EXCLUDED.side,
                  price_cents=EXCLUDED.price_cents, quantity=EXCLUDED.quantity,
                  cost_cents=EXCLUDED.cost_cents, created_at=EXCLUDED.created_at,
                  settled=EXCLUDED.settled, pnl_cents=EXCLUDED.pnl_cents,
-                 settled_at=EXCLUDED.settled_at, mirrored_at=NOW()""",
+                 settled_at=EXCLUDED.settled_at, fee_cents=EXCLUDED.fee_cents,
+                 slippage_cents=EXCLUDED.slippage_cents,
+                 contract_cost_cents=EXCLUDED.contract_cost_cents, mirrored_at=NOW()""",
                 (self.source_store, row["id"], row["ticker"], row["side"],
                  row["price_cents"], row["quantity"], row["cost_cents"],
-                 created, bool(row["settled"]), row["pnl_cents"], settled_at))
+                 created, bool(row["settled"]), row["pnl_cents"], settled_at,
+                 row["fee_cents"], row["slippage_cents"],
+                 row["price_cents"] * row["quantity"]))
 
     def sync_to_neon(self):
         """Idempotently migrate every genuine local SQLite paper trade into Neon."""
@@ -122,9 +138,14 @@ class PaperEngine:
             raise ValueError("Price must be an integer from 1 to 99 cents")
         if type(order.quantity) is not int or not 1 <= order.quantity <= 50:
             raise ValueError("Quantity must be an integer from 1 to 50")
-        cost = order.price_cents * order.quantity
+        if type(order.fee_cents) is not int or order.fee_cents < 0:
+            raise ValueError("Fee estimate must be a non-negative integer")
+        if type(order.slippage_cents) is not int or order.slippage_cents < 0:
+            raise ValueError("Slippage estimate must be a non-negative integer")
+        contract_cost = order.price_cents * order.quantity
+        cost = contract_cost + order.fee_cents + order.slippage_cents
         if cost > MAX_TRADE_COST_CENTS:
-            raise ValueError("Paper trade exceeds the 50-cent total-cost cap")
+            raise ValueError("Paper trade all-in cost including fees and slippage exceeds the 50-cent cap")
         now = int(time.time())
         today_start = self._today_start(now)
         with self._db() as db:
@@ -138,8 +159,8 @@ class PaperEngine:
             if worst_case_after < -MAX_DAILY_LOSS_CENTS:
                 raise ValueError("Trade blocked: it could put today's paper loss beyond the $2.00 daily cap")
             cur = db.execute(
-                "INSERT INTO trades(ticker,side,price_cents,quantity,cost_cents,created_at) VALUES(?,?,?,?,?,?)",
-                (ticker, order.side, order.price_cents, order.quantity, cost, now)
+                "INSERT INTO trades(ticker,side,price_cents,quantity,cost_cents,created_at,fee_cents,slippage_cents) VALUES(?,?,?,?,?,?,?,?)",
+                (ticker, order.side, order.price_cents, order.quantity, cost, now, order.fee_cents, order.slippage_cents)
             )
             trade_id = cur.lastrowid
             if self.database_url:
@@ -151,7 +172,9 @@ class PaperEngine:
                     raise
         return {"status":"paper_filled","id":trade_id,"ticker":ticker,"side":order.side,
                 "quantity":order.quantity,"price_cents":order.price_cents,
-                "cost_cents":cost,"real_order_sent":False}
+                "cost_cents":cost,"contract_cost_cents":contract_cost,
+                "fee_cents":order.fee_cents,"slippage_cents":order.slippage_cents,
+                "all_in_cost_cents":cost,"real_order_sent":False}
 
     def settle(self, ticker, outcome):
         if outcome not in ("yes", "no"):
@@ -165,7 +188,9 @@ class PaperEngine:
             if not row:
                 raise ValueError("No unsettled paper position found")
             won = row["side"] == outcome
-            pnl = (100 - row["price_cents"]) * row["quantity"] if won else -row["price_cents"] * row["quantity"]
+            # Net P/L includes the full reserved all-in cost, not just the contract price.
+            total_cost = db.execute("SELECT cost_cents FROM trades WHERE id=?", (row["id"],)).fetchone()[0]
+            pnl = (100 * row["quantity"]) - total_cost if won else -total_cost
             db.execute("UPDATE trades SET settled=1,pnl_cents=?,settled_at=? WHERE id=?", (pnl,now,row["id"]))
             if self.database_url:
                 updated = db.execute("SELECT * FROM trades WHERE id=?", (row["id"],)).fetchone()
@@ -185,7 +210,7 @@ class PaperEngine:
             all_pnl = db.execute("SELECT COALESCE(SUM(pnl_cents),0) AS n FROM trades WHERE settled=1").fetchone()["n"]
             daily = self._daily_totals(db, start)
             history = db.execute(
-                "SELECT id,ticker,side,price_cents,quantity,cost_cents,created_at,settled,pnl_cents FROM trades ORDER BY id DESC LIMIT 50"
+                "SELECT id,ticker,side,price_cents,quantity,cost_cents,created_at,settled,pnl_cents,fee_cents,slippage_cents FROM trades ORDER BY id DESC LIMIT 50"
             ).fetchall()
         realized_today = int(daily["realized"])
         open_risk = int(daily["open_risk"])
@@ -204,6 +229,8 @@ class PaperEngine:
                 "id":r["id"],"ticker":r["ticker"],"side":r["side"],
                 "price_cents":r["price_cents"],"quantity":r["quantity"],
                 "cost_cents":r["cost_cents"],
+                "fee_cents":r["fee_cents"],"slippage_cents":r["slippage_cents"],
+                "all_in_cost_cents":r["cost_cents"],
                 "created_at":datetime.fromtimestamp(r["created_at"],timezone.utc).isoformat(),
                 "settled":bool(r["settled"]),"pnl_cents":r["pnl_cents"]
             } for r in history]

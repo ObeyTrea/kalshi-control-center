@@ -84,6 +84,14 @@ The authoritative research and safety handoff is [AUTO_BOT_LEARNED_RULES.md](AUT
 
 The quarter-hour Render collector runs at UTC minutes 10, 25, 40, and 55. It is not a five-minute monitor. Research validation requires at least 500 chronological holdout markets, 100 unique qualifying holdout trades, positive net P&L after fees/slippage, and a model Brier score better than the market-midpoint baseline. These gates do not authorize live orders.
 
+## ChatGPT + Auto-Bot shared research ledger
+
+The existing Render Auto-Bot remains the source of timestamped market observations, CF-BRTI benchmarks, paper-trade lifecycle records, and official settlement joins. At startup it also ensures the append-only `public.btc_chatgpt_reviews` table exists in the same Neon `kalshi_ledger` database. This does not create another service or database.
+
+ChatGPT can read the bot's source observations and validation results from that same Neon project, then append a separate review record to `btc_chatgpt_reviews`. Each review uses a unique `review_key`, identifies its source observation IDs/cutoff, and stores findings and follow-up research actions as JSON. Reviews are annotations: they never rewrite source observations, settlement labels, paper trades, risk controls, or execution settings.
+
+ChatGPT does not run continuously in the background. It can inspect and append reviews when a ChatGPT session is active; the Render Auto-Bot continues its independent 15-minute schedule. The bot does not automatically turn ChatGPT suggestions into trading rules. Live execution remains disabled.
+
 ## Readiness gates before any unattended trading
 
 1. Implement a BTC 15-minute strategy with explicit entry/exit rules, no-lookahead data, fee and slippage assumptions, and out-of-sample evaluation.

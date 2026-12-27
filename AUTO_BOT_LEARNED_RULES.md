@@ -19,7 +19,7 @@ This is the operating handoff for the existing `kalshi-control-center` applicati
 2. Use the CF Benchmarks BRTI feed as the settlement-aligned BTC input. Coinbase BTC-USD is a separate research benchmark only; it must never be substituted for the Kalshi settlement benchmark or used to qualify a paper trade.
 3. The current normal-approximation BRTI model is exploratory, not calibrated, and not validated. Do not describe its output as a proven probability or claim it has a profitable edge.
 4. A candidate must have an executable two-sided Kalshi order book and a timestamped quote. One-sided, crossed, invalid, stale, or missing-quote books are HOLD / skip.
-5. Require a timezone-aware quote timestamp no later than prediction generation, and both strictly before the market settlement time. Prediction generation must also be strictly before settlement. Never use retrieval time as a substitute for an exchange quote timestamp.
+5. Require timezone-aware timestamps in causal order: feature-as-of <= quote-observed <= prediction-generated < market settlement. Prediction generation must also be strictly before settlement. Never use retrieval time as a substitute for an exchange quote timestamp.
 6. Directional model edge is model YES probability minus market midpoint for YES, and the inverse for NO. A 1–999 signal-strength score is only a linear ranking scale; it is not a percentage, confidence probability, or expected return.
 
 ## Overlapping paper-edge tiers

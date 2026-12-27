@@ -103,7 +103,18 @@ def collect_reference_benchmark(benchmark_fn=None, record_fn=None):
     verified = storage.get("benchmark_write_verified") if storage else saved
     if saved and verify_runtime_storage and verified is not True:
         saved = False
+    paper_result = None
+    if saved:
+        try:
+            from paper_automation import paper_trade_qualifying_prediction
+            paper_result = paper_trade_qualifying_prediction(prediction)
+        except Exception as exc:
+            paper_result = {"status": "PAPER_AUTOMATION_ERROR", "error_type": type(exc).__name__,
+                            "real_order_sent": False}
+            print("btc_paper_automation_error", type(exc).__name__, flush=True)
     return {
+        "paper_trade": paper_result,
+        "status": "OBSERVATION_RECORDED" if saved else (
         "status": "BENCHMARK_RECORDED" if saved else ("BENCHMARK_WRITE_UNVERIFIED" if storage else "BENCHMARK_NOT_PERSISTED"),
         "benchmark_id": snapshot.get("benchmark_id"),
         "generated_at_utc": snapshot.get("generated_at_utc"),
@@ -204,6 +215,12 @@ def start_quarter_hour_observation_collector():
             print("btc_reference_benchmark", json.dumps(benchmark_result, default=str), flush=True)
             result = collect_hourly_observation()
             print("btc_quarter_hour_observation", json.dumps(result, default=str), flush=True)
+            try:
+                from paper_automation import settle_official_paper_trades
+                settlement_result = settle_official_paper_trades()
+                print("btc_paper_official_settlement", json.dumps(settlement_result, default=str), flush=True)
+            except Exception as exc:
+                print("btc_paper_official_settlement_error", type(exc).__name__, flush=True)
             health = storage_status()
             print("btc_storage_health", json.dumps(health, default=str), flush=True)
 

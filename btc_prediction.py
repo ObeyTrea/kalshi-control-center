@@ -163,6 +163,7 @@ def run_prediction(brti_client=None):
 
     book = _get_json(f"{KALSHI_READ}/markets/{urllib.parse.quote(market['ticker'], safe='')}/orderbook")
     orderbook = book.get("orderbook_fp") or book.get("orderbook") or {}
+    quote_observed_at_utc = datetime.now(timezone.utc).isoformat()
     quotes = executable_orderbook_quotes(orderbook)
     yes_bid, no_bid = quotes["yes_bid"], quotes["no_bid"]
     yes_ask, no_ask = quotes["yes_ask"], quotes["no_ask"]
@@ -192,6 +193,7 @@ def run_prediction(brti_client=None):
         "market_ticker": market["ticker"],
         "market_title": market.get("title") or market.get("subtitle") or "BTC price up in next 15 mins?",
         "close_time_utc": datetime.fromtimestamp(close_ts, timezone.utc).isoformat(),
+        "quote_observed_at_utc": quote_observed_at_utc,
         "seconds_left": round(seconds_left, 1),
         "target_price_usd": round(target, 2),
         "brti_spot_usd": round(spot, 2),

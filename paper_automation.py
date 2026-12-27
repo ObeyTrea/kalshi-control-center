@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import datetime
 
 from paper_engine import PaperEngine, PaperOrder
 
@@ -17,10 +18,24 @@ def _fee_cents(price_cents: int, quantity: int = 1) -> int:
     return per_contract * quantity
 
 
+def _timestamp(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
 def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
-    """Paper-fill only a persisted, executable, strong-edge CF-BRTI prediction."""
+    """Paper-fill only a persisted, executable, pre-settlement CF-BRTI prediction."""
     if prediction.get("series_ticker") != "KXBTC15M" or prediction.get("settlement_data_source") != "CF_BRTI":
         return {"status": "PAPER_SKIPPED_UNTRUSTED_SOURCE", "real_order_sent": False}
+    generated = _timestamp(prediction.get("generated_at_utc"))
+    settlement = _timestamp(prediction.get("close_time_utc"))
+    if generated is None or settlement is None or generated >= settlement:
+        return {"status": "PAPER_SKIPPED_NON_PRE_SETTLEMENT_TIMESTAMP", "real_order_sent": False}
     side = prediction.get("candidate_side")
     if side not in ("yes", "no") or prediction.get("status") != "PREDICTION_AVAILABLE":
         return {"status": "PAPER_SKIPPED_NO_CANDIDATE", "real_order_sent": False}
@@ -72,7 +87,7 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
 
 
 def settle_official_paper_trades(engine=None) -> dict:
-    """Settle only open paper rows joined to the official Kalshi outcome archive."""
+    """Settle only open paper rows joined to the official Kalshi settlement archive."""
     engine = engine or PaperEngine()
     if not engine.database_url:
         return {"status": "PAPER_SETTLEMENT_NEEDS_DATABASE", "settled": 0,
@@ -91,7 +106,6 @@ def settle_official_paper_trades(engine=None) -> dict:
         try:
             settled.append(engine.settle(ticker, outcome))
         except ValueError as exc:
-            # A concurrent worker may have settled this ticker already.
             if "No unsettled" not in str(exc):
                 raise
     return {"status": "PAPER_SETTLEMENTS_PROCESSED", "settled": len(settled),

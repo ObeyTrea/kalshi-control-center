@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from hourly_observation import (
     collect_hourly_observation,
     collect_reference_benchmark,
+    seconds_since_latest_collection,
     seconds_until_next_collection,
 )
 from btc_prediction import PredictionDataError
@@ -25,6 +26,12 @@ class HourlyObservationTests(unittest.TestCase):
         self.assertEqual(seconds_until_next_collection(now), 150.0)
         now = datetime(2026, 12, 26, 19, 58, 0, tzinfo=timezone.utc)
         self.assertEqual(seconds_until_next_collection(now), 720.0)
+
+    def test_startup_catchup_detects_recent_collection_slot(self):
+        now = datetime(2026, 12, 26, 19, 11, 30, tzinfo=timezone.utc)
+        self.assertEqual(seconds_since_latest_collection(now), 90.0)
+        now = datetime(2026, 12, 26, 19, 13, 0, tzinfo=timezone.utc)
+        self.assertEqual(seconds_since_latest_collection(now), 180.0)
 
     def test_records_official_observation_without_order_execution(self):
         persisted = []

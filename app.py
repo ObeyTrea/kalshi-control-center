@@ -16,6 +16,7 @@ from btc_reference_benchmark import build_reference_benchmark, record_reference_
 from kalshi_demo import KalshiDemoClient, demo_status
 from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from kalshi_live import KalshiLiveOrderClient
+from position_reconciliation import reconcile_position_books
 from live_auto import start_live_hourly_scheduler, seconds_until_next_quarter_hour
 from btc_official_settlements import start_official_settlement_collector
 from hourly_observation import start_quarter_hour_observation_collector
@@ -105,6 +106,39 @@ def private_account_snapshot():
     except Exception as exc:
         print("kalshi_auth_error", type(exc).__name__)
         return {"configured": True, "authenticated": False, "setup": status, "message": "Read-only account check failed. Check the service logs for the error type; key contents are never logged."}
+
+def account_position_reconciliation_snapshot():
+    """Compare authenticated exchange positions with the separate paper book."""
+    account = private_account_snapshot()
+    if not account.get("authenticated"):
+        return {
+            "status": "ACCOUNT_NOT_AUTHENTICATED",
+            "configured": bool(account.get("configured")),
+            "authenticated": False,
+            "message": account.get("message", "Read-only account connection is unavailable."),
+            "orders_submitted": False,
+            "orders_cancelled": False,
+            "ledger_written": False,
+            "execution_allowed": False,
+        }
+    paper = PAPER.status()
+    summary = account.get("read_summary", {})
+    result = reconcile_position_books(
+        account.get("positions", []),
+        paper.get("history", []),
+        account_truncated=bool(summary.get("positions_truncated")),
+        paper_history_complete=int(paper.get("paper_trades", 0)) <= len(paper.get("history", [])),
+    )
+    return {
+        **result,
+        "configured": True,
+        "authenticated": True,
+        "account_positions_pages_read": summary.get("positions_pages_read"),
+        "paper_trade_rows_available": len(paper.get("history", [])),
+        "paper_trade_rows_total": paper.get("paper_trades", 0),
+        "message": "Read-only comparison complete. Exchange positions and paper trades remain separate books.",
+    }
+
 
 def start_demo_readonly_verifier():
     """Verify Demo credentials and public market access without submitting orders."""
@@ -548,6 +582,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response(200, PAPER.status())
         if self.path == "/api/account/status":
             return self.json_response(200, private_account_snapshot())
+        if self.path == "/api/account/reconciliation":
+            try:
+                return self.json_response(200, account_position_reconciliation_snapshot())
+            except Exception as exc:
+                print("account_position_reconciliation_error", type(exc).__name__)
+                return self.json_response(503, {
+                    "status": "UNAVAILABLE", "coverage_complete": False,
+                    "books_remain_separate": True, "orders_submitted": False,
+                    "orders_cancelled": False, "ledger_written": False,
+                    "execution_allowed": False,
+                })
         if self.path == "/api/demo/status":
             return self.json_response(200, demo_status())
         if self.path == "/api/demo/auto/reconcile":

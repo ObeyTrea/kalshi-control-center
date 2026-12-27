@@ -215,6 +215,13 @@ def start_quarter_hour_observation_collector():
         return
 
     def worker():
+        try:
+            from chatgpt_collaboration import ensure_review_store
+            review_store = ensure_review_store(database_url)
+            print("btc_chatgpt_review_store", json.dumps(review_store), flush=True)
+        except Exception as exc:
+            # ChatGPT annotations are supplemental; never stop primary collection.
+            print("btc_chatgpt_review_store_error", type(exc).__name__, flush=True)
         first_cycle = True
         while True:
             since_slot = seconds_since_latest_collection()

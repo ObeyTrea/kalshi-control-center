@@ -51,6 +51,16 @@ Use these thresholds together, with one paper entry per market ticker:
 - Validation rows must have official settlement labels, a pre-settlement prediction, and a valid quote timestamp. Exclude rows with missing or late quote timestamps.
 - Report tier counts separately from unique paper-trade count so overlapping tiers never inflate the trade total.
 
+## ChatGPT collaboration and shared records
+
+- Render's Auto-Bot remains the authoritative writer for timestamped market observations, CF-BRTI benchmark snapshots, paper-trade lifecycle, and official Kalshi settlement joins.
+- The same Neon `kalshi_ledger` database contains `public.btc_chatgpt_reviews`, an append-only research annotation table for ChatGPT reviews.
+- Each ChatGPT review must use a unique `review_key`, cite the source observation IDs and/or observation cutoff, and separate factual findings from proposed follow-up research.
+- ChatGPT reviews are supplemental analysis only. They must never update or delete raw observations, predictions, paper trades, fees, fills, or official settlements.
+- The Auto-Bot does not automatically promote ChatGPT suggestions into strategy or execution rules. Any strategy change must be separately tested, reviewed, and merged.
+- ChatGPT is not a persistent background process. It reads and records reviews when a ChatGPT session is active; Render collection continues independently on its existing schedule.
+- Every review must retain `execution_allowed=false` and `real_orders_sent=false`.
+
 ## Account reconciliation
 
 - `GET /api/account/reconciliation` is authenticated and read-only.

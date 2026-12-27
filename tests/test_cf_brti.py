@@ -1,5 +1,9 @@
 import json
 import unittest
+import io
+from email.message import Message
+from urllib.error import HTTPError
+from unittest.mock import patch
 from urllib.parse import urlsplit, parse_qs
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, NoEncryption
@@ -40,6 +44,61 @@ class BRTIFeedTests(unittest.TestCase):
         self.assertEqual(parse_qs(parsed.query),
                          {"id": ["BRTI"], "maxResolution": ["PER_SECOND"]})
         self.assertEqual(ticks[-1]["value"], 100000.0)
+
+
+    def test_retries_rate_limited_request_with_backoff(self):
+        now = 1_800_000_000_000
+        private_key = Ed25519PrivateKey.generate()
+        pem = private_key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8,
+                                        NoEncryption()).decode()
+        calls = {"count": 0}
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self):
+                return json.dumps({"data": {"payload": [
+                    {"value": "100000", "time": now}
+                ]}}).encode()
+
+        def opener(request, timeout):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                headers = Message()
+                headers["Retry-After"] = "1"
+                raise HTTPError(request.full_url, 429, "Too Many Requests", headers, io.BytesIO())
+            return Response()
+
+        client = KalshiBRTIClient(
+            environ={"KALSHI_API_KEY_ID": "test-key-id", "KALSHI_PRIVATE_KEY": pem},
+            opener=opener, clock=lambda: now,
+        )
+        with patch("cf_brti.time.sleep") as sleep:
+            ticks = client.latest_values()
+        self.assertEqual(calls["count"], 2)
+        sleep.assert_called_once_with(1.0)
+        self.assertEqual(ticks[-1]["value"], 100000.0)
+
+    def test_does_not_retry_when_retry_after_exceeds_safe_window(self):
+        now = 1_800_000_000_000
+        private_key = Ed25519PrivateKey.generate()
+        pem = private_key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8,
+                                        NoEncryption()).decode()
+        calls = {"count": 0}
+
+        def opener(request, timeout):
+            calls["count"] += 1
+            headers = Message()
+            headers["Retry-After"] = "120"
+            raise HTTPError(request.full_url, 429, "Too Many Requests", headers, io.BytesIO())
+
+        client = KalshiBRTIClient(
+            environ={"KALSHI_API_KEY_ID": "test-key-id", "KALSHI_PRIVATE_KEY": pem},
+            opener=opener, clock=lambda: now,
+        )
+        with self.assertRaisesRegex(BRTIDataError, "30-second safety window"):
+            client.latest_values()
+        self.assertEqual(calls["count"], 1)
 
     def test_parse_authenticated_passthrough_envelope_and_order_ticks(self):
         now = 1_800_000_000_000

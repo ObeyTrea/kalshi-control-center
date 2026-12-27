@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 DB_PATH = os.environ.get("PAPER_DB_PATH", "paper_trades.sqlite3")
-MAX_TRADE_COST_CENTS = 50
-MAX_DAILY_LOSS_CENTS = 200
+MAX_TRADE_COST_CENTS = 100000
+MAX_DAILY_LOSS_CENTS = 10000
 
 @dataclass(frozen=True)
 class PaperOrder:
@@ -170,7 +170,7 @@ class PaperEngine:
         contract_cost = order.price_cents * order.quantity
         cost = contract_cost + order.fee_cents + order.slippage_cents
         if cost > MAX_TRADE_COST_CENTS:
-            raise ValueError("Paper trade all-in cost including fees and slippage exceeds the 50-cent cap")
+            raise ValueError("Paper trade all-in cost including fees and slippage exceeds the $1,000.00 cap")
         now = int(time.time())
         today_start = self._today_start(now)
         with self._db() as db:
@@ -182,7 +182,7 @@ class PaperEngine:
             daily = self._daily_totals(db, today_start)
             worst_case_after = int(daily["realized"]) - int(daily["open_risk"]) - cost
             if worst_case_after < -MAX_DAILY_LOSS_CENTS:
-                raise ValueError("Trade blocked: it could put today's paper loss beyond the $2.00 daily cap")
+                raise ValueError("Trade blocked: it could put today's paper loss beyond the $100.00 daily cap")
             cur = db.execute(
                 "INSERT INTO trades(ticker,side,price_cents,quantity,cost_cents,created_at,fee_cents,slippage_cents) VALUES(?,?,?,?,?,?,?,?)",
                 (ticker, order.side, order.price_cents, order.quantity, cost, now, order.fee_cents, order.slippage_cents)

@@ -1,0 +1,125 @@
+"""Fee-aware automatic paper lifecycle. This module never submits exchange orders."""
+from __future__ import annotations
+
+import json
+import math
+from datetime import datetime
+
+from paper_engine import PaperEngine, PaperOrder
+
+EDGE_THRESHOLD = 0.07
+SLIPPAGE_CENTS_PER_CONTRACT = 1
+FEE_RATE = 0.07
+
+
+def _fee_cents(price_cents: int, quantity: int = 1) -> int:
+    price = price_cents / 100.0
+    per_contract = math.ceil(FEE_RATE * price * (1.0 - price) * 100.0 - 1e-12)
+    return per_contract * quantity
+
+
+def _timestamp(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
+    """Paper-fill only a persisted, executable, pre-settlement CF-BRTI prediction."""
+    if prediction.get("series_ticker") != "KXBTC15M" or prediction.get("settlement_data_source") != "CF_BRTI":
+        return {"status": "PAPER_SKIPPED_UNTRUSTED_SOURCE", "real_order_sent": False}
+    generated = _timestamp(prediction.get("generated_at_utc"))
+    settlement = _timestamp(prediction.get("close_time_utc"))
+    if generated is None or settlement is None or generated >= settlement:
+        return {"status": "PAPER_SKIPPED_NON_PRE_SETTLEMENT_TIMESTAMP", "real_order_sent": False}
+    quote_observed = _timestamp(prediction.get("quote_observed_at_utc"))
+    if (quote_observed is None or quote_observed > generated
+            or quote_observed >= settlement):
+        return {"status": "PAPER_SKIPPED_INVALID_QUOTE_TIMESTAMP", "real_order_sent": False}
+    side = prediction.get("candidate_side")
+    if side not in ("yes", "no") or prediction.get("status") != "PREDICTION_AVAILABLE":
+        return {"status": "PAPER_SKIPPED_NO_CANDIDATE", "real_order_sent": False}
+    try:
+        edge = float(prediction.get("model_minus_market"))
+        ask = float(prediction.get("yes_ask" if side == "yes" else "no_ask"))
+        ticker = prediction["market_ticker"]
+    except (TypeError, ValueError, KeyError):
+        return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
+    if not math.isfinite(edge) or not math.isfinite(ask) or not ticker:
+        return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
+    if (side == "yes" and edge < EDGE_THRESHOLD) or (side == "no" and edge > -EDGE_THRESHOLD):
+        return {"status": "PAPER_SKIPPED_EDGE_BELOW_THRESHOLD", "real_order_sent": False}
+    if not 0.01 <= ask <= 0.99:
+        return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
+
+    price_cents = math.ceil(ask * 100.0 - 1e-12)
+    quantity = 1
+    fee_cents = _fee_cents(price_cents, quantity)
+    slippage_cents = SLIPPAGE_CENTS_PER_CONTRACT * quantity
+    all_in = price_cents * quantity + fee_cents + slippage_cents
+    if all_in > 50:
+        return {
+            "status": "PAPER_SKIPPED_ALL_IN_COST_CAP",
+            "all_in_cost_cents": all_in,
+            "max_all_in_cost_cents": 50,
+            "real_order_sent": False,
+        }
+
+    engine = engine or PaperEngine()
+    engine.restore_from_neon()
+    try:
+        result = engine.place(PaperOrder(
+            ticker=ticker, side=side, price_cents=price_cents,
+            quantity=quantity, fee_cents=fee_cents,
+            slippage_cents=slippage_cents,
+        ))
+    except ValueError as exc:
+        return {"status": "PAPER_SKIPPED_RISK_OR_DUPLICATE", "reason": str(exc)[:180],
+                "all_in_cost_cents": all_in, "real_order_sent": False}
+    result.update({
+        "status": "PAPER_FILLED",
+        "prediction_generated_at_utc": prediction.get("generated_at_utc"),
+        "model_edge": edge,
+        "fee_rate": FEE_RATE,
+        "real_order_sent": False,
+    })
+    return result
+
+
+def settle_official_paper_trades(engine=None) -> dict:
+    """Settle only open paper rows joined to the official Kalshi settlement archive."""
+    engine = engine or PaperEngine()
+    if not engine.database_url:
+        return {"status": "PAPER_SETTLEMENT_NEEDS_DATABASE", "settled": 0,
+                "real_order_sent": False}
+    engine.restore_from_neon()
+    with engine._neon_connect() as db:
+        rows = db.execute("""SELECT ledger.ticker, settlement.official_result
+            FROM paper_trade_ledger AS ledger
+            JOIN btc_official_market_settlements AS settlement
+              ON settlement.market_ticker = ledger.ticker
+            WHERE ledger.source_store = %s AND ledger.settled = FALSE
+            ORDER BY settlement.settlement_ts, ledger.local_trade_id""",
+            (engine.source_store,)).fetchall()
+    settled = []
+    for ticker, outcome in rows:
+        try:
+            settled.append(engine.settle(ticker, outcome))
+        except ValueError as exc:
+            if "No unsettled" not in str(exc):
+                raise
+    return {"status": "PAPER_SETTLEMENTS_PROCESSED", "settled": len(settled),
+            "settlements": settled, "real_order_sent": False}
+
+
+if __name__ == "__main__":
+    engine = PaperEngine()
+    engine.restore_from_neon()
+    print(json.dumps({
+        "paper_status": engine.status(),
+        "settlement": settle_official_paper_trades(engine),
+    }, default=str, indent=2))

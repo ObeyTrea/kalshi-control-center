@@ -61,6 +61,8 @@ class PaperAutomationTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "PAPER_FILLED")
         self.assertEqual(result["qualifying_edge_tiers"], [0.05, 0.055])
+        self.assertEqual(result["signal_strength_score"], 58)
+        self.assertIn("not a percentage", result["signal_strength_scale"])
 
     def test_weak_edge_does_not_create_a_trade(self):
         result = paper_trade_qualifying_prediction(

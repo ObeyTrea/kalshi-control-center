@@ -11,6 +11,7 @@ from paper_engine import MAX_DAILY_LOSS_CENTS, MAX_TRADE_COST_CENTS
 
 
 MIN_EDGE_THRESHOLD = min(EDGE_THRESHOLDS)
+EDGE_EPSILON = 1e-12
 DEFAULT_SLIPPAGE_CENTS = 1
 MAX_ALL_IN_CENTS = MAX_TRADE_COST_CENTS
 PAPER_DAILY_LOSS_LIMIT_CENTS = MAX_DAILY_LOSS_CENTS
@@ -161,9 +162,9 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
             price_cents = math.ceil(ask * 100.0 - 1e-12)
             fee_cents = _fee_cents(ask)
             all_in_cents = price_cents + fee_cents + slippage_cents
-            if directional_edge >= MIN_EDGE_THRESHOLD and all_in_cents <= MAX_ALL_IN_CENTS:
+            if directional_edge + EDGE_EPSILON >= MIN_EDGE_THRESHOLD and all_in_cents <= MAX_ALL_IN_CENTS:
                 tiers = [threshold for threshold in EDGE_THRESHOLDS
-                         if directional_edge >= threshold]
+                         if directional_edge + EDGE_EPSILON >= threshold]
                 choices.append((side, ask, directional_edge, all_in_cents, tiers))
         if not choices:
             continue

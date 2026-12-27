@@ -4,12 +4,39 @@ from __future__ import annotations
 import json
 import math
 import os
+from datetime import datetime
+
+from paper_automation import EDGE_THRESHOLDS, FEE_RATE
+from paper_engine import MAX_DAILY_LOSS_CENTS, MAX_TRADE_COST_CENTS
 
 
-FEE_RATE = 0.07
-EDGE_THRESHOLD = 0.07
+MIN_EDGE_THRESHOLD = min(EDGE_THRESHOLDS)
+EDGE_EPSILON = 1e-12
 DEFAULT_SLIPPAGE_CENTS = 1
-MAX_ALL_IN_CENTS = 50
+MAX_ALL_IN_CENTS = MAX_TRADE_COST_CENTS
+PAPER_DAILY_LOSS_LIMIT_CENTS = MAX_DAILY_LOSS_CENTS
+
+
+def _parse_aware_timestamp(value):
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _valid_pre_settlement_quote(row):
+    generated = _parse_aware_timestamp(row.get("generated_at_utc"))
+    settlement = _parse_aware_timestamp(row.get("settlement_time_utc"))
+    quote = _parse_aware_timestamp(row.get("quote_observed_at_utc"))
+    feature_asof = _parse_aware_timestamp(row.get("feature_asof_utc"))
+    return bool(generated and settlement and quote and feature_asof
+                and feature_asof <= quote <= generated < settlement)
 
 
 def _database_url(environ=None):
@@ -89,6 +116,8 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
             continue
         if row.get("data_source") != "CF_BRTI":
             continue
+        if not _valid_pre_settlement_quote(row):
+            continue
         try:
             yes_ask = float(row["yes_ask"])
             no_ask = float(row["no_ask"])
@@ -115,29 +144,33 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
     holdout = valid[split:]
     pnls = []
     wins = 0
+    tier_counts = {threshold: 0 for threshold in EDGE_THRESHOLDS}
     brier_model = []
     brier_market = []
     for row in holdout:
         label = row["outcome"]
         brier_model.append((row["probability"] - label) ** 2)
         brier_market.append((row["midpoint"] - label) ** 2)
-        yes_edge = (row["probability"] - row["yes_ask"]
-                    - _fee_cents(row["yes_ask"]) / 100.0
-                    - slippage_cents / 100.0)
-        no_edge = ((1.0 - row["probability"]) - row["no_ask"]
-                   - _fee_cents(row["no_ask"]) / 100.0
-                   - slippage_cents / 100.0)
+        # Qualify on the same raw model-vs-market probability edge used by
+        # paper_automation; fees and slippage are deducted from realized P&L,
+        # not silently subtracted a second time from the entry threshold.
+        yes_edge = row["probability"] - row["midpoint"]
+        no_edge = row["midpoint"] - row["probability"]
         choices = []
-        for side, ask, edge in (("yes", row["yes_ask"], yes_edge),
-                                ("no", row["no_ask"], no_edge)):
+        for side, ask, directional_edge in (("yes", row["yes_ask"], yes_edge),
+                                             ("no", row["no_ask"], no_edge)):
             price_cents = math.ceil(ask * 100.0 - 1e-12)
             fee_cents = _fee_cents(ask)
             all_in_cents = price_cents + fee_cents + slippage_cents
-            if edge >= EDGE_THRESHOLD and all_in_cents <= MAX_ALL_IN_CENTS:
-                choices.append((side, ask, edge, all_in_cents))
+            if directional_edge + EDGE_EPSILON >= MIN_EDGE_THRESHOLD and all_in_cents <= MAX_ALL_IN_CENTS:
+                tiers = [threshold for threshold in EDGE_THRESHOLDS
+                         if directional_edge + EDGE_EPSILON >= threshold]
+                choices.append((side, ask, directional_edge, all_in_cents, tiers))
         if not choices:
             continue
-        side, ask, _edge, all_in_cents = max(choices, key=lambda choice: choice[2])
+        side, ask, _edge, all_in_cents, tiers = max(choices, key=lambda choice: choice[2])
+        for threshold in tiers:
+            tier_counts[threshold] += 1
         won = (label == 1) if side == "yes" else (label == 0)
         pnl = (100 if won else 0) - all_in_cents
         pnls.append(pnl)
@@ -167,6 +200,12 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
         "market_midpoint_baseline_brier_score": market_score,
         "assumed_slippage_cents_per_contract": slippage_cents,
         "max_all_in_cost_cents_per_contract": MAX_ALL_IN_CENTS,
+        "edge_thresholds": list(EDGE_THRESHOLDS),
+        "qualifying_edge_tier_trade_counts": {
+            f"{threshold * 100:.1f}%": tier_counts[threshold]
+            for threshold in EDGE_THRESHOLDS
+        },
+        "paper_daily_loss_limit_cents": PAPER_DAILY_LOSS_LIMIT_CENTS,
         "validation_gates": gates,
         "execution_allowed": False,
     }
@@ -188,7 +227,7 @@ def validation_status(database_url=None, connect=None):
         with db.cursor() as cur:
             cur.execute("""
                 SELECT DISTINCT ON (market_ticker)
-                    market_ticker, generated_at_utc, settlement_time_utc,
+                    market_ticker, generated_at_utc, feature_asof_utc, settlement_time_utc,
                     settlement_outcome, settlement_source, settled_at_utc,
                     yes_ask, no_ask, prediction_json
                 FROM btc_signal_observations
@@ -196,6 +235,12 @@ def validation_status(database_url=None, connect=None):
                   AND settlement_source = 'KALSHI_OFFICIAL'
                   AND settlement_time_utc IS NOT NULL
                   AND generated_at_utc < settlement_time_utc
+                  AND feature_asof_utc IS NOT NULL
+                  AND feature_asof_utc <= generated_at_utc
+                  AND prediction_json->>'quote_observed_at_utc' IS NOT NULL
+                  AND (prediction_json->>'quote_observed_at_utc')::timestamptz >= feature_asof_utc
+                  AND (prediction_json->>'quote_observed_at_utc')::timestamptz <= generated_at_utc
+                  AND (prediction_json->>'quote_observed_at_utc')::timestamptz < settlement_time_utc
                   AND yes_ask IS NOT NULL
                   AND no_ask IS NOT NULL
                 ORDER BY market_ticker, generated_at_utc DESC
@@ -213,14 +258,16 @@ def validation_status(database_url=None, connect=None):
 
     normalized = []
     for row in rows:
-        (ticker, generated, settlement_time, outcome, source, settled_at,
+        (ticker, generated, feature_asof, settlement_time, outcome, source, settled_at,
          yes_ask, no_ask, payload) = row
         payload = payload if isinstance(payload, dict) else {}
         normalized.append({
             "market_ticker": ticker,
             "generated_at_utc": generated,
+            "feature_asof_utc": feature_asof,
             "settlement_time_utc": settlement_time,
             "settled_at_utc": settled_at,
+            "quote_observed_at_utc": payload.get("quote_observed_at_utc"),
             "settlement_outcome": outcome,
             "settlement_source": source,
             "yes_ask": float(yes_ask) if yes_ask is not None else None,

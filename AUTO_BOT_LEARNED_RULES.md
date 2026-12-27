@@ -1,0 +1,86 @@
+# BTC 15-minute Auto-Bot — learned operating rules
+
+Last updated: 2026-12-27 UTC
+
+This is the operating handoff for the existing `kalshi-control-center` application and its Render/Neon collector. It does not authorize live orders, change credentials, alter infrastructure, or create new services.
+
+## Current system
+
+- GitHub repository: `ObeyTrea/kalshi-control-center`.
+- Render service: `kalshi-demo-monitor` (Free plan), `https://kalshi-demo-monitor.onrender.com`.
+- Validation database: existing Neon project `orange-cake-15947165`, database `kalshi_ledger`.
+- Latest deployed main commit at this handoff: `88aeaac11b370f1b0251553639fe2f40bc69a493`.
+- The Render collector is a quarter-hour process at UTC minutes 10, 25, 40, and 55 (15-minute cadence). It is not a five-minute monitor. The separate GitHub Actions workflow named Independent BTC hourly monitor is hourly, not the primary 15-minute collector.
+- Keep using these existing resources. Do not create a replacement bot, service, database, or paid Render plan.
+
+## Strategy and signal rules
+
+1. Trade/research series is only `KXBTC15M`.
+2. Use the CF Benchmarks BRTI feed as the settlement-aligned BTC input. Coinbase BTC-USD is a separate research benchmark only; it must never be substituted for the Kalshi settlement benchmark or used to qualify a paper trade.
+3. The current normal-approximation BRTI model is exploratory, not calibrated, and not validated. Do not describe its output as a proven probability or claim it has a profitable edge.
+4. A candidate must have an executable two-sided Kalshi order book and a timestamped quote. One-sided, crossed, invalid, stale, or missing-quote books are HOLD / skip.
+5. Require timezone-aware timestamps in causal order: feature-as-of <= quote-observed <= prediction-generated < market settlement. Prediction generation must also be strictly before settlement. Never use retrieval time as a substitute for an exchange quote timestamp.
+6. Directional model edge is model YES probability minus market midpoint for YES, and the inverse for NO. A 1–999 signal-strength score is only a linear ranking scale; it is not a percentage, confidence probability, or expected return.
+
+## Overlapping paper-edge tiers
+
+Use these thresholds together, with one paper entry per market ticker:
+
+- 5.0% minimum qualifying directional edge.
+- 5.5%, 6.0%, and 7.0% are additional overlapping tiers.
+- Example: 5.8% qualifies for 5.0% and 5.5%; 6.4% qualifies for 5.0%, 5.5%, and 6.0%; 7.0% qualifies for all four.
+- Tier membership is metadata for the same one paper trade, never four separate entries.
+- Choose at most one side per market; block a duplicate while an unsettled paper position exists.
+
+## Paper ledger and risk
+
+- Paper total all-in cost cap: $1,000 per trade, including contract cost, estimated fees, and slippage. This is a ceiling, not a target stake.
+- Paper daily worst-case loss limit: $100, including open paper exposure and realized P&L under the existing engine's calculation.
+- The automated validation entry remains one contract per qualifying market; do not turn the $1,000 cap into an automatic order size.
+- Continue tracking fees and slippage (current assumptions: 7% fee formula and 1 cent slippage per contract).
+- Restore and persist the paper ledger through the existing Neon-backed store. Do not reset, erase, reconstruct, or fabricate historical entries.
+- Count a paper trade only when the timestamped prediction and executable quote were persisted before settlement, a valid paper entry was recorded, fees/slippage were included, and the official Kalshi settlement was later joined and applied. Never count unsettled positions or ordinary snapshots as completed trades.
+
+## Validation and finish line
+
+- Preserve chronological holdout evaluation; do not randomly shuffle or leak future outcomes into model features.
+- Research acceptance targets remain at least 500 out-of-sample holdout markets and at least 100 qualifying, unique holdout paper trades, positive fee/slippage-adjusted net P&L, and a model Brier score lower than the market-midpoint baseline.
+- These are validation gates, not permissions for real orders. A pass still does not enable live trading.
+- Report the model and market Brier scores side by side. Lower is better.
+- The validation evaluator must use the same raw directional edge thresholds as the paper automation, while deducting fees and slippage from realized net P&L. Do not apply fees twice by subtracting them from the edge threshold and then from P&L again.
+- Validation rows must have official settlement labels, a pre-settlement prediction, and a valid quote timestamp. Exclude rows with missing or late quote timestamps.
+- Report tier counts separately from unique paper-trade count so overlapping tiers never inflate the trade total.
+
+## Account reconciliation
+
+- `GET /api/account/reconciliation` is authenticated and read-only.
+- Compare actual Kalshi Production positions with the separate paper ledger; flag ticker overlap for review.
+- Never net quantities or P&L across the two books.
+- Reconciliation must not submit/cancel orders or write to the paper ledger. If account pagination or paper history is incomplete, report coverage as incomplete.
+- A 100-event first page is not complete portfolio coverage; follow pagination and account for historical/archive coverage before claiming complete reconciliation.
+
+## Hard safety boundaries
+
+- Production live-order switch stays disabled.
+- Emergency stop stays active.
+- No real orders, cancels, or execution authorization from the research collector.
+- Do not change Production risk environment caps as a side effect of paper-ledger updates. The existing Production guard values are separate from the paper limits.
+- Never put API keys, private keys, passwords, or secret values in source control, logs, or chat.
+- No service restarts, redeployments, database resets, or paid-plan upgrades without separate explicit approval.
+
+## Latest verified research snapshot
+
+At the first successful Render deployment of commit `88aeaac` on 2026-12-27 UTC:
+
+- Render became live and `/healthz` returned HTTP 200.
+- Existing Neon storage was connected and official settlement import reported 35,788 official KXBTC15M outcomes.
+- The refreshed validation report showed 77 observations, 60 labeled markets, 15 chronological holdout markets, and 0 qualifying holdout trades.
+- Model Brier: 0.079241124. Market-midpoint Brier: 0.0776114. The model was worse than the baseline.
+- All four validation gates remained false: 500 holdout markets, 100 qualifying trades, positive net P&L, and better-than-market Brier score.
+- Paper ledger remained empty at the last verified aggregate check. Do not treat the timestamped candidate observations as completed trades.
+
+This snapshot is historical and must be refreshed from Neon/Render before being presented as current.
+
+## Operational reporting
+
+Every report should state: collection timestamp, market ticker, prediction timestamp, quote timestamp, settlement time, directional edge, all qualifying tiers, executable ask, estimated fee/slippage, paper ledger result, official settlement result, and whether the row is eligible for the holdout. If any required field is missing, say why it was skipped. Always include `execution_allowed=false` and `real_orders_sent=false` in research collector outputs.

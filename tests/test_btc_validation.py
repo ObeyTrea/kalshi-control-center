@@ -1,5 +1,5 @@
 import unittest
-from btc_validation import record_observation, validation_status
+from btc_validation import evaluate_observations, record_observation, validation_status
 
 
 class FakeCursor:
@@ -71,7 +71,54 @@ class BtcValidationTests(unittest.TestCase):
         self.assertIn("settlement_source = 'KALSHI_OFFICIAL'", selection_query)
         self.assertIn("yes_ask IS NOT NULL", selection_query)
         self.assertIn("no_ask IS NOT NULL", selection_query)
+        self.assertIn("quote_observed_at_utc", selection_query)
+        self.assertIn("feature_asof_utc <= generated_at_utc", selection_query)
         self.assertIn("ORDER BY market_ticker, generated_at_utc DESC", selection_query)
+
+    def test_validation_uses_five_percent_edge_and_overlapping_tiers_once(self):
+        row = {
+            "market_ticker": "KXBTC15M-VALIDATION",
+            "time": "2026-12-26T10:15:00+00:00",
+            "settlement_time_utc": "2026-12-26T10:15:00+00:00",
+            "generated_at_utc": "2026-12-26T10:10:00+00:00",
+            "feature_asof_utc": "2026-12-26T10:09:58+00:00",
+            "quote_observed_at_utc": "2026-12-26T10:09:59+00:00",
+            "settlement_outcome": "yes",
+            "settlement_source": "KALSHI_OFFICIAL",
+            "data_source": "CF_BRTI",
+            "yes_ask": 0.55,
+            "no_ask": 0.46,
+            "model_yes_probability": 0.60,
+            "market_midpoint_probability": 0.545,
+        }
+        result = evaluate_observations([row])
+        self.assertEqual(result["qualifying_holdout_trades"], 1)
+        self.assertEqual(result["edge_thresholds"], [0.05, 0.055, 0.06, 0.07])
+        self.assertEqual(result["qualifying_edge_tier_trade_counts"], {
+            "5.0%": 1, "5.5%": 1, "6.0%": 0, "7.0%": 0,
+        })
+        self.assertEqual(result["max_all_in_cost_cents_per_contract"], 100000)
+        self.assertFalse(result["execution_allowed"])
+
+    def test_validation_excludes_missing_or_post_prediction_quote_timestamp(self):
+        row = {
+            "market_ticker": "KXBTC15M-BAD-QUOTE",
+            "time": "2026-12-26T10:15:00+00:00",
+            "settlement_time_utc": "2026-12-26T10:15:00+00:00",
+            "generated_at_utc": "2026-12-26T10:10:00+00:00",
+            "feature_asof_utc": "2026-12-26T10:09:58+00:00",
+            "quote_observed_at_utc": "2026-12-26T10:10:01+00:00",
+            "settlement_outcome": "yes",
+            "settlement_source": "KALSHI_OFFICIAL",
+            "data_source": "CF_BRTI",
+            "yes_ask": 0.55,
+            "no_ask": 0.46,
+            "model_yes_probability": 0.60,
+            "market_midpoint_probability": 0.545,
+        }
+        result = evaluate_observations([row])
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+        self.assertEqual(result["holdout_markets"], 0)
 
 
 if __name__ == "__main__":

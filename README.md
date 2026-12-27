@@ -78,6 +78,12 @@ Run manually with `python btc_prediction.py`.
 
 For a no-cost PostgreSQL-backed risk ledger, follow [FREE_DURABLE_LEDGER_SETUP.md](FREE_DURABLE_LEDGER_SETUP.md). Production order configuration now rejects local SQLite paths and requires a managed PostgreSQL URL. This does not enable live orders; reconciliation and strategy validation remain mandatory.
 
+## Current BTC auto-bot operating rules
+
+The authoritative research and safety handoff is [AUTO_BOT_LEARNED_RULES.md](AUTO_BOT_LEARNED_RULES.md). It records the 5.0%, 5.5%, 6.0%, and 7.0% overlapping edge tiers (one paper entry per market), timestamped pre-settlement quote requirements, CF-BRTI-only qualification, the $1,000 paper all-in trade ceiling, the $100 paper daily worst-case loss limit, and the current validation status. The live-trading switch remains disabled and the emergency stop remains active.
+
+The quarter-hour Render collector runs at UTC minutes 10, 25, 40, and 55. It is not a five-minute monitor. Research validation requires at least 500 chronological holdout markets, 100 unique qualifying holdout trades, positive net P&L after fees/slippage, and a model Brier score better than the market-midpoint baseline. These gates do not authorize live orders.
+
 ## Readiness gates before any unattended trading
 
 1. Implement a BTC 15-minute strategy with explicit entry/exit rules, no-lookahead data, fee and slippage assumptions, and out-of-sample evaluation.

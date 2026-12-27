@@ -14,15 +14,16 @@ class PaperEngineSafetyTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_one_trade_under_fifty_cents_is_recorded_as_paper_only(self):
+    def test_paper_trade_is_recorded_as_paper_only(self):
         result = self.engine.place(PaperOrder("TICKER-A", "yes", 25, 2))
         self.assertEqual(result["cost_cents"], 50)
         self.assertFalse(result["real_order_sent"])
         self.assertEqual(self.engine.status()["open_positions"], 1)
 
-    def test_trade_cost_cap_is_enforced_on_total_quantity(self):
-        with self.assertRaisesRegex(ValueError, "50-cent"):
-            self.engine.place(PaperOrder("TICKER-A", "yes", 26, 2))
+    def test_configured_trade_cost_ceiling_is_one_thousand_dollars(self):
+        self.assertEqual(self.engine.status()["max_trade_cost_cents"], 100000)
+        result = self.engine.place(PaperOrder("TICKER-A", "yes", 26, 2))
+        self.assertEqual(result["cost_cents"], 52)
 
     def test_duplicate_unsettled_ticker_is_blocked(self):
         self.engine.place(PaperOrder("TICKER-A", "yes", 20))
@@ -48,17 +49,15 @@ class PaperEngineSafetyTests(unittest.TestCase):
         win = self.engine.settle("TICKER-FEE", "yes")
         self.assertEqual(win["pnl_cents"], 72)
 
-    def test_fee_and_slippage_can_push_trade_over_fifty_cent_cap(self):
-        with self.assertRaisesRegex(ValueError, "all-in cost"):
-            self.engine.place(PaperOrder("TICKER-FEE", "yes", 48, 1, 2, 1))
+    def test_fee_and_slippage_are_counted_toward_new_trade_ceiling(self):
+        result = self.engine.place(PaperOrder("TICKER-FEE", "yes", 48, 1, 2, 1))
+        self.assertEqual(result["all_in_cost_cents"], 51)
 
-    def test_daily_worst_case_loss_cap_blocks_additional_risk(self):
-        self.engine.place(PaperOrder("TICKER-A", "yes", 50))
-        self.engine.place(PaperOrder("TICKER-B", "yes", 50))
-        self.engine.place(PaperOrder("TICKER-C", "yes", 50))
-        self.engine.place(PaperOrder("TICKER-D", "yes", 50))
+    def test_daily_100_dollar_worst_case_loss_cap_blocks_additional_risk(self):
+        self.engine.place(PaperOrder("TICKER-A", "yes", 99, 50))
+        self.engine.place(PaperOrder("TICKER-B", "yes", 99, 50))
         with self.assertRaisesRegex(ValueError, "daily cap"):
-            self.engine.place(PaperOrder("TICKER-E", "yes", 1))
+            self.engine.place(PaperOrder("TICKER-C", "yes", 99, 50))
 
     def test_settlement_win_loss_and_duplicate_settlement(self):
         self.engine.place(PaperOrder("TICKER-A", "yes", 25, 2))

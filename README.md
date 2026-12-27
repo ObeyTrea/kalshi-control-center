@@ -7,7 +7,7 @@ This repository currently provides a password-protected web monitor, public Kals
 - **Production real-money orders are OFF.** The production order client in `kalshi_live.py` is isolated and is not imported or called by `app.py`.
 - The app does not yet have a validated BTC 15-minute directional strategy, a historical backtest with fees/slippage, an automated scheduler, or a Demo order lifecycle wired into the dashboard.
 - The current dashboard's tight/wide spread labels are liquidity observations only. They are not predictive signals and must not trigger orders.
-- Paper trading is local simulation only. The paper engine caps each position's total cost at $0.50, enforces a $2.00 daily worst-case paper-loss limit, and blocks duplicate unsettled tickers.
+- Paper trading is local simulation only. The paper engine caps each position's total cost at $1,000.00, enforces a $100.00 daily worst-case paper-loss limit, and blocks duplicate unsettled tickers.
 - SQLite on Render's free filesystem is ephemeral. Do not treat it as durable risk state or production-grade order accounting.
 - Never put API credentials in GitHub or chat. Configure secrets only in the hosting provider's encrypted environment settings.
 

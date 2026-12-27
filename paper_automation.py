@@ -36,6 +36,10 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
     settlement = _timestamp(prediction.get("close_time_utc"))
     if generated is None or settlement is None or generated >= settlement:
         return {"status": "PAPER_SKIPPED_NON_PRE_SETTLEMENT_TIMESTAMP", "real_order_sent": False}
+    quote_observed = _timestamp(prediction.get("quote_observed_at_utc"))
+    if (quote_observed is None or quote_observed > generated
+            or quote_observed >= settlement):
+        return {"status": "PAPER_SKIPPED_INVALID_QUOTE_TIMESTAMP", "real_order_sent": False}
     side = prediction.get("candidate_side")
     if side not in ("yes", "no") or prediction.get("status") != "PREDICTION_AVAILABLE":
         return {"status": "PAPER_SKIPPED_NO_CANDIDATE", "real_order_sent": False}

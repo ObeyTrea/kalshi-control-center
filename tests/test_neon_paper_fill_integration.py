@@ -104,7 +104,9 @@ class NeonPaperFillIntegrationTests(unittest.TestCase):
         self.assertEqual(first["fill_id"], replay["fill_id"])
         self.assertTrue(replay["idempotent_replay"])
         self.assertEqual(self.rows(
-            "SELECT COUNT(*) FROM public.btc_paper_fills"), [(1,)])
+            "SELECT COUNT(*) FROM public.btc_paper_fills f "
+            "JOIN public.btc_paper_orders o USING(order_id) "
+            "WHERE o.source_store=%s", (self.source,)), [(1,)])
         self.assertEqual(self.rows(
             "SELECT quantity FROM public.paper_trade_ledger WHERE source_store=%s",
             (self.source,)), [(1,)])

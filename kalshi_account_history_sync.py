@@ -13,7 +13,7 @@ import uuid
 import urllib.error
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 PAGE_SIZE = 100
 MAX_PAGES_PER_SURFACE = 5000
@@ -270,7 +270,11 @@ class NeonAccountHistoryStore:
         if self._connect_override:
             return self._connect_override(self.database_url)
         import psycopg
-        return psycopg.connect(self.database_url, sslmode="require", connect_timeout=8)
+        hostname = (urlsplit(self.database_url).hostname or "").lower()
+        # Keep TLS mandatory for hosted databases; local disposable CI Postgres
+        # does not enable SSL and is not used for account data.
+        sslmode = "disable" if hostname in {"localhost", "127.0.0.1", "::1"} else "require"
+        return psycopg.connect(self.database_url, sslmode=sslmode, connect_timeout=8)
 
     def ensure_schema(self):
         statements = [

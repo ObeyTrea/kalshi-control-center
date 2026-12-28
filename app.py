@@ -579,6 +579,10 @@ class Handler(BaseHTTPRequestHandler):
                 print("independent_btc_signal_error", type(exc).__name__, str(exc)[:250])
                 return self.json_response(502, {"error": "Independent BTC signal unavailable", "execution_allowed": False, "real_orders_sent": False})
         if self.path == "/api/paper/status":
+            try:
+                PAPER.restore_from_neon()
+            except Exception as exc:
+                print("paper_ledger_restore_error", type(exc).__name__)
             payload = PAPER.status()
             try:
                 if PAPER.database_url:

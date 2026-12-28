@@ -101,7 +101,11 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
             source=str(prediction.get("quote_snapshot_source") or "KALSHI_PUBLIC_ORDERBOOK"))
         result = lifecycle.process_quote(order["order_id"], quote)
         if result.get("filled_qty", 0):
-            engine.restore_from_neon()
+            try:
+                engine.restore_from_neon()
+            except Exception:
+                result["local_cache_refresh"] = "PENDING_NEON_RESTORE"
+                result["paper_ledger_persisted"] = True
         result.update({
             "prediction_generated_at_utc": prediction.get("generated_at_utc"),
             "model_edge": edge,
@@ -132,14 +136,14 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
 
 
 def settle_official_paper_trades(engine=None) -> dict:
-    """Settle only Neon paper rows joined to the official Kalshi settlement archive."""
+    """Atomically settle filled quantities from the official Kalshi settlement archive."""
     engine = engine or PaperEngine()
     if not engine.database_url:
         return {"status": "PAPER_SETTLEMENT_NEEDS_DATABASE", "settled": 0,
                 "real_order_sent": False}
-    engine.restore_from_neon()
     with engine._neon_connect() as db:
-        rows = db.execute("""SELECT ledger.ticker, settlement.official_result
+        rows = db.execute("""SELECT ledger.ticker, settlement.official_result,
+                    settlement.settlement_ts
             FROM paper_trade_ledger AS ledger
             JOIN btc_official_market_settlements AS settlement
               ON settlement.market_ticker = ledger.ticker
@@ -149,16 +153,12 @@ def settle_official_paper_trades(engine=None) -> dict:
     lifecycle = PaperFillLifecycle(database_url=engine.database_url,
                                    source_store=engine.source_store)
     settled = []
-    for ticker, outcome in rows:
-        try:
-            settled.append(engine.settle(ticker, outcome))
-            lifecycle.mark_settled(ticker, outcome)
-        except ValueError as exc:
-            if "No unsettled" not in str(exc):
-                raise
+    for ticker, outcome, settlement_ts in rows:
+        settled.extend(lifecycle.mark_settled(
+            ticker, outcome, int(settlement_ts.timestamp())))
+    engine.restore_from_neon()
     return {"status": "PAPER_SETTLEMENTS_PROCESSED", "settled": len(settled),
             "settlements": settled, "real_order_sent": False}
-
 
 if __name__ == "__main__":
     engine = PaperEngine()

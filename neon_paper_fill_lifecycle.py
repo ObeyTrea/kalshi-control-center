@@ -325,16 +325,43 @@ class PaperFillLifecycle:
         return len(rows)
 
     def mark_settled(self, ticker, outcome, settled_at=None):
-        if outcome not in ("yes","no"): raise ValueError("Invalid official outcome")
-        timestamp=datetime.fromtimestamp(int(time.time() if settled_at is None else settled_at),timezone.utc)
+        """Atomically settle only previously filled quantities using official outcome."""
+        if outcome not in ("yes", "no"):
+            raise ValueError("Invalid official outcome")
+        timestamp = datetime.fromtimestamp(
+            int(time.time() if settled_at is None else settled_at), timezone.utc)
+        results = []
         with self._db() as db:
-            rows=db.execute("""SELECT order_id,status FROM public.btc_paper_orders
-                WHERE source_store=%s AND ticker=%s AND filled_qty>0 AND status IN ('FILLED','EXPIRED','REJECTED')""",
-                (self.source_store,ticker)).fetchall()
-            for oid,status in rows:
+            db.execute("SELECT pg_advisory_xact_lock(hashtext('btc-paper-lifecycle'))")
+            rows = db.execute("""SELECT order_id,status,local_trade_id,side,filled_qty
+                FROM public.btc_paper_orders
+                WHERE source_store=%s AND ticker=%s AND filled_qty>0
+                  AND status IN ('FILLED','EXPIRED','REJECTED')
+                FOR UPDATE""", (self.source_store, ticker)).fetchall()
+            for order_id, status, local_id, side, filled_qty in rows:
+                ledger = db.execute("""SELECT quantity,cost_cents,settled
+                    FROM public.paper_trade_ledger
+                    WHERE source_store=%s AND local_trade_id=%s FOR UPDATE""",
+                    (self.source_store, local_id)).fetchone()
+                if not ledger:
+                    raise RuntimeError("Filled paper order is missing its durable paper_trade_ledger row")
+                quantity, cost, already_settled = ledger
+                if already_settled:
+                    continue
+                pnl = (100 * quantity - cost) if side == outcome else -cost
+                db.execute("""UPDATE public.paper_trade_ledger
+                    SET settled=TRUE,pnl_cents=%s,settled_at=%s,mirrored_at=NOW()
+                    WHERE source_store=%s AND local_trade_id=%s""",
+                    (pnl, timestamp, self.source_store, local_id))
                 db.execute("""UPDATE public.btc_paper_orders SET status='SETTLED',
-                    settled_outcome=%s,settled_at=%s WHERE order_id=%s""",(outcome,timestamp,oid))
-                self._event(db,oid,status,"SETTLED",timestamp,{"official_outcome":outcome})
+                    settled_outcome=%s,settled_at=%s WHERE order_id=%s""",
+                    (outcome, timestamp, order_id))
+                self._event(db, order_id, status, "SETTLED", timestamp,
+                            {"official_outcome": outcome, "filled_quantity": quantity,
+                             "paper_pnl_cents": pnl, "local_trade_id": local_id})
+                results.append({"ticker": ticker, "quantity": quantity,
+                                "pnl_cents": pnl, "settled": True})
+        return results
 
     def status(self):
         self.expire_due_orders()

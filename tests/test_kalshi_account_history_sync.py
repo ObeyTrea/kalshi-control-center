@@ -32,7 +32,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
         self.assertEqual(len(result["records"]["orders"]), 1)
         self.assertEqual(len(result["records"]["fills"]), 1)
         self.assertEqual(len(result["records"]["positions"]), 1)
-        self.assertTrue(result["coverage_complete"])
+        self.assertTrue(result["pagination_complete"])
+        self.assertFalse(result["coverage_complete"])
         self.assertTrue(any("/historical/orders" in path for path in calls))
         self.assertTrue(any("/historical/fills" in path for path in calls))
         self.assertTrue(any("/historical/positions" in path for path in calls))
@@ -94,6 +95,7 @@ class AccountHistoryPaginationTests(unittest.TestCase):
                 return {"market_positions": [], "cursor": ""}
             raise AssertionError(path)
         result = collect_authenticated_history(get)
+        self.assertTrue(result["pagination_complete"])
         self.assertFalse(result["coverage_complete"])
         self.assertIn("cutoff_read_error", result["cutoff"])
 

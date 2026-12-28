@@ -111,7 +111,7 @@ def _paginate(get, endpoint, key, params=None, *, max_pages=MAX_PAGES_PER_SURFAC
                 raise RuntimeError(f"Repeated cursor returned by {endpoint}")
             seen_cursors.add(cursor)
             request_params["cursor"] = cursor
-        payload = private_get(endpoint + "?" + urlencode(request_params))
+        payload = get(endpoint + "?" + urlencode(request_params))
         pages += 1
         fetched_at = _utc_now()
         page_rows = _rows(payload, key)

@@ -307,6 +307,22 @@ class PaperFillLifecycle:
             self._event(db,order_id,row[0],"EXPIRED",timestamp,{"reason":"unfilled remainder expired"})
             return {"order_id":str(order_id),"status":"EXPIRED","filled_qty":row[2]}
 
+    def expire_due_orders(self, now=None):
+        timestamp = datetime.fromtimestamp(
+            int(time.time() if now is None else now), timezone.utc)
+        with self._db() as db:
+            db.execute("SELECT pg_advisory_xact_lock(hashtext('btc-paper-lifecycle'))")
+            rows = db.execute("""SELECT order_id,status FROM public.btc_paper_orders
+                WHERE source_store=%s AND status IN ('SIGNAL','PENDING','PARTIALLY_FILLED')
+                  AND expires_at<=%s FOR UPDATE""",
+                (self.source_store,timestamp)).fetchall()
+            for order_id,status in rows:
+                db.execute("""UPDATE public.btc_paper_orders SET status='EXPIRED'
+                    WHERE order_id=%s""",(order_id,))
+                self._event(db,order_id,status,"EXPIRED",timestamp,
+                            {"reason":"order expiry reached; unfilled remainder closed"})
+        return len(rows)
+
     def mark_settled(self, ticker, outcome, settled_at=None):
         if outcome not in ("yes","no"): raise ValueError("Invalid official outcome")
         timestamp=datetime.fromtimestamp(int(time.time() if settled_at is None else settled_at),timezone.utc)
@@ -320,6 +336,7 @@ class PaperFillLifecycle:
                 self._event(db,oid,status,"SETTLED",timestamp,{"official_outcome":outcome})
 
     def status(self):
+        self.expire_due_orders()
         with self._db() as db:
             rows=db.execute("""SELECT status,COUNT(*) FROM public.btc_paper_orders
                 WHERE source_store=%s GROUP BY status""",(self.source_store,)).fetchall()

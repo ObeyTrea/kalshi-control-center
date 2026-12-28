@@ -579,7 +579,26 @@ class Handler(BaseHTTPRequestHandler):
                 print("independent_btc_signal_error", type(exc).__name__, str(exc)[:250])
                 return self.json_response(502, {"error": "Independent BTC signal unavailable", "execution_allowed": False, "real_orders_sent": False})
         if self.path == "/api/paper/status":
-            return self.json_response(200, PAPER.status())
+            payload = PAPER.status()
+            try:
+                if PAPER.database_url:
+                    from neon_paper_fill_lifecycle import PaperFillLifecycle
+                    payload["paper_lifecycle"] = PaperFillLifecycle(
+                        database_url=PAPER.database_url,
+                        source_store=PAPER.source_store).status()
+                else:
+                    payload["paper_lifecycle"] = {
+                        "status": "NEON_REQUIRED",
+                        "orders_by_status": {s: 0 for s in
+                            ("SIGNAL","PENDING","PARTIALLY_FILLED","FILLED","REJECTED","EXPIRED","SETTLED")},
+                        "fill_records": 0, "filled_contracts": 0,
+                        "filled_all_in_cost_cents": 0,
+                        "execution_allowed": False, "real_orders_sent": False}
+            except Exception as exc:
+                print("paper_lifecycle_status_error", type(exc).__name__)
+                payload["paper_lifecycle"] = {"status":"UNAVAILABLE",
+                    "execution_allowed":False,"real_orders_sent":False}
+            return self.json_response(200, payload)
         if self.path == "/api/account/status":
             return self.json_response(200, private_account_snapshot())
         if self.path == "/api/account/reconciliation":

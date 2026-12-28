@@ -5,7 +5,8 @@ import json
 import math
 from datetime import datetime
 
-from paper_engine import MAX_TRADE_COST_CENTS, PaperEngine, PaperOrder
+from paper_engine import MAX_TRADE_COST_CENTS, PaperEngine
+from neon_paper_fill_lifecycle import ExecutableQuote, PaperFillLifecycle, PaperOrder
 
 EDGE_THRESHOLDS = (0.05, 0.055, 0.06, 0.07)
 MIN_EDGE_THRESHOLD = min(EDGE_THRESHOLDS)

@@ -38,6 +38,25 @@ def _valid_pre_settlement_quote(row):
     return bool(generated and settlement and quote and feature_asof
                 and feature_asof <= quote <= generated < settlement)
 
+def _valid_executable_snapshot(row, side):
+    """Require a causal, source-backed orderbook snapshot and one contract of ask depth."""
+    generated = _parse_aware_timestamp(row.get("generated_at_utc"))
+    settlement = _parse_aware_timestamp(row.get("settlement_time_utc"))
+    feature_asof = _parse_aware_timestamp(row.get("feature_asof_utc"))
+    snapshot = _parse_aware_timestamp(row.get("quote_snapshot_observed_at_utc"))
+    if not (generated and settlement and feature_asof and snapshot
+            and feature_asof <= snapshot <= generated < settlement
+            and row.get("quote_snapshot_source") == "KALSHI_PUBLIC_ORDERBOOK"):
+        return False
+    depth_key = "yes_ask_depth" if side == "yes" else "no_ask_depth"
+    depth = row.get(depth_key)
+    if isinstance(depth, bool):
+        return False
+    try:
+        return int(depth) >= 1
+    except (TypeError, ValueError):
+        return False
+
 
 def _database_url(environ=None):
     from btc_storage import validation_database_url
@@ -159,6 +178,10 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
         choices = []
         for side, ask, directional_edge in (("yes", row["yes_ask"], yes_edge),
                                              ("no", row["no_ask"], no_edge)):
+            # Brier scores use all valid point-in-time predictions, but a
+            # qualifying strategy trade also needs a causal executable book.
+            if not _valid_executable_snapshot(row, side):
+                continue
             price_cents = math.ceil(ask * 100.0 - 1e-12)
             fee_cents = _fee_cents(ask)
             all_in_cents = price_cents + fee_cents + slippage_cents
@@ -268,6 +291,10 @@ def validation_status(database_url=None, connect=None):
             "settlement_time_utc": settlement_time,
             "settled_at_utc": settled_at,
             "quote_observed_at_utc": payload.get("quote_observed_at_utc"),
+            "quote_snapshot_observed_at_utc": payload.get("quote_snapshot_observed_at_utc"),
+            "quote_snapshot_source": payload.get("quote_snapshot_source"),
+            "yes_ask_depth": payload.get("yes_ask_depth"),
+            "no_ask_depth": payload.get("no_ask_depth"),
             "settlement_outcome": outcome,
             "settlement_source": source,
             "yes_ask": float(yes_ask) if yes_ask is not None else None,

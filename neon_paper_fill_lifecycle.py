@@ -204,9 +204,13 @@ class PaperFillLifecycle:
                 return reject("missing executable quote snapshot")
             if quote.ticker != ticker:
                 return reject("quote ticker does not match paper order")
-            captured = datetime.fromtimestamp(quote.captured_at, timezone.utc) if type(quote.captured_at) is int else None
+            if quote.source != "KALSHI_PUBLIC_ORDERBOOK":
+                return reject("unsupported executable quote source")
+            captured = datetime.fromtimestamp(quote.captured_at, timezone.utc) if type(quote.captured_at) is int and quote.captured_at > 0 else None
             if captured is None or captured > created:
                 return reject("quote timestamp is missing or follows the paper signal")
+            if type(quote.settlement_at) is not int or quote.settlement_at <= 0:
+                return reject("official market settlement timestamp is missing or invalid")
             settlement = datetime.fromtimestamp(quote.settlement_at, timezone.utc)
             if captured >= settlement or now >= settlement:
                 return reject("quote is not strictly pre-settlement")
@@ -253,6 +257,7 @@ class PaperFillLifecycle:
                 "yes_ask_cents":quote.yes_ask_cents,"no_ask_cents":quote.no_ask_cents,
                 "yes_ask_depth":quote.yes_ask_depth,"no_ask_depth":quote.no_ask_depth,
                 "settlement_at":quote.settlement_at,"source":quote.source,
+                "timestamp_basis":"local_collection_timestamp",
             }
             db.execute("""INSERT INTO public.btc_paper_fills
                 (fill_id,order_id,ticker,side,quote_captured_at,filled_at,price_cents,

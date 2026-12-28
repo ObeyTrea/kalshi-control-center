@@ -17,6 +17,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
             params = parse_qs(parsed.query)
             if parsed.path == "/historical/cutoff":
                 return {"orders_updated_ts": "2026-01-01T00:00:00Z"}
+            if parsed.path == "/portfolio/subaccounts/balances":
+                return {"subaccount_balances": [{"subaccount_number": 0, "exchange_index": 0, "balance": "6.0075", "updated_ts": 1798500000}]}
             if parsed.path.endswith("/orders"):
                 key = "orders"
                 row = {"order_id": "o1", "ticker": "KXBTC15M-A"}
@@ -49,6 +51,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
             params = parse_qs(parsed.query)
             if parsed.path == "/historical/cutoff":
                 return {"ok": True}
+            if parsed.path == "/portfolio/subaccounts/balances":
+                return {"subaccount_balances": [{"subaccount_number": 0, "exchange_index": 0, "balance": "0"}]}
             if parsed.path == "/portfolio/orders":
                 cursor = params.get("cursor", [None])[0]
                 if cursor is None:
@@ -73,6 +77,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
             parsed = urlsplit(path)
             if parsed.path == "/historical/cutoff":
                 return {}
+            if parsed.path == "/portfolio/subaccounts/balances":
+                return {"subaccount_balances": [{"subaccount_number": 0, "exchange_index": 0, "balance": "0"}]}
             if parsed.path == "/portfolio/orders":
                 return {"orders": [], "cursor": "repeat"}
             if parsed.path.endswith("/orders"):
@@ -90,6 +96,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
             parsed = urlsplit(path)
             if parsed.path == "/historical/cutoff":
                 raise OSError("not available")
+            if parsed.path == "/portfolio/subaccounts/balances":
+                return {"subaccount_balances": [{"subaccount_number": 0, "exchange_index": 0, "balance": "0"}]}
             if parsed.path.endswith("/orders"):
                 return {"orders": [], "cursor": ""}
             if parsed.path.endswith("/fills"):
@@ -102,6 +110,48 @@ class AccountHistoryPaginationTests(unittest.TestCase):
         self.assertFalse(result["coverage_complete"])
         self.assertIn("cutoff_read_error", result["cutoff"])
 
+
+
+    def test_discovers_and_queries_each_visible_subaccount(self):
+        calls = []
+        def get(path):
+            calls.append(path)
+            parsed = urlsplit(path)
+            params = parse_qs(parsed.query)
+            if parsed.path == "/historical/cutoff":
+                return {}
+            if parsed.path == "/portfolio/subaccounts/balances":
+                return {"subaccount_balances": [
+                    {"subaccount_number": 0, "exchange_index": 0, "balance": "6.00", "updated_ts": 100},
+                    {"subaccount_number": 2, "exchange_index": 0, "balance": "0.00", "updated_ts": 101},
+                ]}
+            if parsed.path.endswith("/orders"):
+                return {"orders": [{"order_id": "order-" + params["subaccount"][0]}], "cursor": ""}
+            if parsed.path.endswith("/fills"):
+                return {"fills": [{"fill_id": "fill-" + params["subaccount"][0]}], "cursor": ""}
+            if parsed.path.endswith("/positions"):
+                return {"market_positions": [{"ticker": "KXBTC15M-A", "position_fp": "0"}], "cursor": ""}
+            raise AssertionError(path)
+        result = collect_authenticated_history(get)
+        self.assertEqual(result["subaccount_numbers_queried"], [0, 2])
+        self.assertEqual(result["inventory_scope"], "visible_to_authenticated_api_key_may_be_restricted")
+        self.assertEqual(len(result["records"]["orders"]), 2)
+        self.assertEqual(len(result["records"]["fills"]), 2)
+        self.assertEqual(len(result["records"]["positions"]), 2)
+        self.assertTrue(any("subaccount=0" in path for path in calls))
+        self.assertTrue(any("subaccount=2" in path for path in calls))
+        self.assertFalse(result["coverage_complete"])
+        self.assertFalse(result["execution_allowed"])
+
+    def test_inventory_failure_fails_closed(self):
+        def get(path):
+            if urlsplit(path).path == "/historical/cutoff":
+                return {}
+            if urlsplit(path).path == "/portfolio/subaccounts/balances":
+                raise RuntimeError("inventory unavailable")
+            raise AssertionError(path)
+        with self.assertRaises(RuntimeError):
+            collect_authenticated_history(get)
 
 class NeonAccountHistoryPersistenceTests(unittest.TestCase):
     @classmethod

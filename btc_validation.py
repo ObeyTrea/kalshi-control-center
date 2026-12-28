@@ -185,9 +185,9 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
         choices = []
         for side, ask, directional_edge in (("yes", row["yes_ask"], yes_edge),
                                              ("no", row["no_ask"], no_edge)):
+            # Historical rows without a persisted score are not retroactively
+            # assigned one; only source-recorded 1-999 scores qualify.
             score = row.get("signal_strength_score")
-            if score is None:
-                score = max(1, min(999, int(round(abs(directional_edge) * 999)))) if directional_edge else 0
             if (isinstance(score, bool) or not isinstance(score, int)
                     or not MIN_SIGNAL_STRENGTH_SCORE <= score <= MAX_SIGNAL_STRENGTH_SCORE
                     or directional_edge <= 0):

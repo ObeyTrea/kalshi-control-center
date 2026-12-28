@@ -6,12 +6,12 @@ import math
 import os
 from datetime import datetime
 
-from paper_automation import EDGE_THRESHOLDS, FEE_RATE
+from paper_automation import FEE_RATE
 from paper_engine import MAX_DAILY_LOSS_CENTS, MAX_TRADE_COST_CENTS
 
 
-MIN_EDGE_THRESHOLD = min(EDGE_THRESHOLDS)
-EDGE_EPSILON = 1e-12
+MIN_SIGNAL_STRENGTH_SCORE = 1
+MAX_SIGNAL_STRENGTH_SCORE = 999
 DEFAULT_SLIPPAGE_CENTS = 1
 MAX_ALL_IN_CENTS = MAX_TRADE_COST_CENTS
 PAPER_DAILY_LOSS_LIMIT_CENTS = MAX_DAILY_LOSS_CENTS
@@ -163,37 +163,37 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
     holdout = valid[split:]
     pnls = []
     wins = 0
-    tier_counts = {threshold: 0 for threshold in EDGE_THRESHOLDS}
     brier_model = []
     brier_market = []
     for row in holdout:
         label = row["outcome"]
         brier_model.append((row["probability"] - label) ** 2)
         brier_market.append((row["midpoint"] - label) ** 2)
-        # Qualify on the same raw model-vs-market probability edge used by
-        # paper_automation; fees and slippage are deducted from realized P&L,
-        # not silently subtracted a second time from the entry threshold.
+        # Paper entry uses the recorded 1-999 signal-strength score.
+        # It is a ranking scale, not a percentage or calibrated probability.
+        # Brier scoring remains independent of the entry rule.
         yes_edge = row["probability"] - row["midpoint"]
         no_edge = row["midpoint"] - row["probability"]
         choices = []
         for side, ask, directional_edge in (("yes", row["yes_ask"], yes_edge),
                                              ("no", row["no_ask"], no_edge)):
-            # Brier scores use all valid point-in-time predictions, but a
-            # qualifying strategy trade also needs a causal executable book.
+            score = row.get("signal_strength_score")
+            if score is None:
+                score = max(1, min(999, int(round(abs(directional_edge) * 999)))) if directional_edge else 0
+            if (isinstance(score, bool) or not isinstance(score, int)
+                    or not MIN_SIGNAL_STRENGTH_SCORE <= score <= MAX_SIGNAL_STRENGTH_SCORE
+                    or directional_edge <= 0):
+                continue
             if not _valid_executable_snapshot(row, side):
                 continue
             price_cents = math.ceil(ask * 100.0 - 1e-12)
             fee_cents = _fee_cents(ask)
             all_in_cents = price_cents + fee_cents + slippage_cents
-            if directional_edge + EDGE_EPSILON >= MIN_EDGE_THRESHOLD and all_in_cents <= MAX_ALL_IN_CENTS:
-                tiers = [threshold for threshold in EDGE_THRESHOLDS
-                         if directional_edge + EDGE_EPSILON >= threshold]
-                choices.append((side, ask, directional_edge, all_in_cents, tiers))
+            if all_in_cents <= MAX_ALL_IN_CENTS:
+                choices.append((side, ask, directional_edge, all_in_cents, score))
         if not choices:
             continue
-        side, ask, _edge, all_in_cents, tiers = max(choices, key=lambda choice: choice[2])
-        for threshold in tiers:
-            tier_counts[threshold] += 1
+        side, ask, _edge, all_in_cents, _score = max(choices, key=lambda choice: choice[2])
         won = (label == 1) if side == "yes" else (label == 0)
         pnl = (100 if won else 0) - all_in_cents
         pnls.append(pnl)
@@ -223,10 +223,9 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
         "market_midpoint_baseline_brier_score": market_score,
         "assumed_slippage_cents_per_contract": slippage_cents,
         "max_all_in_cost_cents_per_contract": MAX_ALL_IN_CENTS,
-        "edge_thresholds": list(EDGE_THRESHOLDS),
-        "qualifying_edge_tier_trade_counts": {
-            f"{threshold * 100:.1f}%": tier_counts[threshold]
-            for threshold in EDGE_THRESHOLDS
+        "paper_entry_signal_strength_range": {
+            "minimum": MIN_SIGNAL_STRENGTH_SCORE,
+            "maximum": MAX_SIGNAL_STRENGTH_SCORE,
         },
         "paper_daily_loss_limit_cents": PAPER_DAILY_LOSS_LIMIT_CENTS,
         "validation_gates": gates,
@@ -293,6 +292,7 @@ def validation_status(database_url=None, connect=None):
             "quote_observed_at_utc": payload.get("quote_observed_at_utc"),
             "quote_snapshot_observed_at_utc": payload.get("quote_snapshot_observed_at_utc"),
             "quote_snapshot_source": payload.get("quote_snapshot_source"),
+            "signal_strength_score": payload.get("signal_strength_score"),
             "yes_ask_depth": payload.get("yes_ask_depth"),
             "no_ask_depth": payload.get("no_ask_depth"),
             "settlement_outcome": outcome,

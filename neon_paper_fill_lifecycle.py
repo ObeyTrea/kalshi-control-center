@@ -340,7 +340,7 @@ class PaperFillLifecycle:
             rows = db.execute("""SELECT order_id,status,local_trade_id,side,filled_qty
                 FROM public.btc_paper_orders
                 WHERE source_store=%s AND ticker=%s AND filled_qty>0
-                  AND status IN ('FILLED','EXPIRED','REJECTED')
+                  AND status IN ('FILLED','PARTIALLY_FILLED','EXPIRED','REJECTED')
                 FOR UPDATE""", (self.source_store, ticker)).fetchall()
             for order_id, status, local_id, side, filled_qty in rows:
                 ledger = db.execute("""SELECT quantity,cost_cents,settled

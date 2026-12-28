@@ -141,19 +141,26 @@ def collect_authenticated_history(private_get):
         # across archive boundaries without the cutoff metadata.
         cutoff = {"cutoff_read_error": type(exc).__name__}
 
+    subaccount_raw = os.environ.get("KALSHI_ACCOUNT_SUBACCOUNT", "").strip()
+    scope_params = {}
+    if subaccount_raw:
+        subaccount = int(subaccount_raw)
+        if not 0 <= subaccount <= 63:
+            raise ValueError("KALSHI_ACCOUNT_SUBACCOUNT must be between 0 and 63")
+        scope_params["subaccount"] = subaccount
     surfaces = {
-        "orders_live": _paginate(private_get, "/portfolio/orders", "orders"),
-        "orders_historical": _paginate(private_get, "/historical/orders", "orders"),
-        "fills_live": _paginate(private_get, "/portfolio/fills", "fills"),
-        "fills_historical": _paginate(private_get, "/historical/fills", "fills"),
+        "orders_live": _paginate(private_get, "/portfolio/orders", "orders", scope_params),
+        "orders_historical": _paginate(private_get, "/historical/orders", "orders", scope_params),
+        "fills_live": _paginate(private_get, "/portfolio/fills", "fills", scope_params),
+        "fills_historical": _paginate(private_get, "/historical/fills", "fills", scope_params),
         # Do not apply count_filter=position: it would hide fully exited
         # markets that still carry historical realized P&L and fee evidence.
         "positions_live": _paginate(
             private_get, "/portfolio/positions", "market_positions",
-            {"settlement_status": "all"},
+            {**scope_params, "settlement_status": "all"},
         ),
         "positions_historical": _paginate(
-            private_get, "/historical/positions", "market_positions",
+            private_get, "/historical/positions", "market_positions", scope_params,
         ),
     }
     merged = {}
@@ -177,9 +184,20 @@ def collect_authenticated_history(private_get):
                     # than silently replacing an archived/live representation.
         merged[kind] = list(by_id.values())
 
-    complete = not any(
-        "cutoff_read_error" in cutoff for _ in [0]
-    ) and all(not value["truncated"] for value in surfaces.values())
+    # The archived positions endpoint defaults to primary subaccount 0, while
+    # live portfolio endpoints can default to all visible subaccounts. Without
+    # an explicit scope, do not claim cross-surface position completeness.
+    scope_explicit = bool(subaccount_raw)
+    complete = (
+        "cutoff_read_error" not in cutoff
+        and all(not value["truncated"] for value in surfaces.values())
+        and scope_explicit
+    )
+    scope_note = (
+        f"All account-history endpoints explicitly scoped to subaccount {subaccount_raw}."
+        if scope_explicit else
+        "Subaccount scope was not explicitly configured. Historical positions default to primary subaccount 0 while live portfolio positions may include all visible subaccounts; position coverage is therefore not certified complete."
+    )
     return {
         "sync_id": sync_id,
         "started_at_utc": started,
@@ -188,10 +206,11 @@ def collect_authenticated_history(private_get):
         "surfaces": surfaces,
         "records": merged,
         "coverage_complete": complete,
+        "scope_note": scope_note,
         "coverage_note": (
-            "Live and historical endpoints paginated to terminal cursors."
+            "Live and historical endpoints paginated to terminal cursors with an explicit subaccount scope."
             if complete else
-            "One or more archive-cutoff or pagination metadata checks failed; do not claim full historical coverage."
+            "One or more archive-cutoff, pagination, or account-scope checks failed; do not claim full historical coverage. " + scope_note
         ),
         "read_only": True,
         "orders_submitted": False,

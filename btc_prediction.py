@@ -36,22 +36,32 @@ def _parse_time(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
-def _best(values):
+def _best_level(values):
+    """Return best bid price and executable displayed quantity."""
     parsed = []
     for item in values or []:
         if isinstance(item, (list, tuple)) and len(item) >= 2:
             try:
-                if float(item[1]) > 0:
-                    parsed.append(float(item[0]))
+                price, quantity = float(item[0]), float(item[1])
+                if math.isfinite(price) and math.isfinite(quantity) and 0 < price < 1 and quantity > 0:
+                    parsed.append((price, quantity))
             except (TypeError, ValueError):
                 continue
-    return max(parsed) if parsed else None
+    if not parsed:
+        return None, 0
+    best_price = max(price for price, _ in parsed)
+    depth = sum(quantity for price, quantity in parsed if price == best_price)
+    return best_price, int(math.floor(depth))
+
+
+def _best(values):
+    return _best_level(values)[0]
 
 
 def executable_orderbook_quotes(orderbook):
     """Return executable asks when available; preserve one-sided books as unexecutable."""
-    yes_bid = _best(orderbook.get("yes_dollars") or orderbook.get("yes"))
-    no_bid = _best(orderbook.get("no_dollars") or orderbook.get("no"))
+    yes_bid, yes_bid_depth = _best_level(orderbook.get("yes_dollars") or orderbook.get("yes"))
+    no_bid, no_bid_depth = _best_level(orderbook.get("no_dollars") or orderbook.get("no"))
     yes_ask = 1.0 - no_bid if no_bid is not None else None
     no_ask = 1.0 - yes_bid if yes_bid is not None else None
     if yes_ask is not None and no_ask is not None:
@@ -67,6 +77,8 @@ def executable_orderbook_quotes(orderbook):
     return {
         "yes_bid": yes_bid, "no_bid": no_bid,
         "yes_ask": yes_ask, "no_ask": no_ask,
+        "yes_ask_depth": no_bid_depth, "no_ask_depth": yes_bid_depth,
+        "yes_bid_depth": yes_bid_depth, "no_bid_depth": no_bid_depth,
         "executable": executable, "reason": reason,
     }
 
@@ -217,6 +229,10 @@ def run_prediction(brti_client=None):
         "no_bid": round(no_bid, 4) if no_bid is not None else None,
         "yes_ask": round(yes_ask, 4) if yes_ask is not None else None,
         "no_ask": round(no_ask, 4) if no_ask is not None else None,
+        "yes_ask_depth": quotes["yes_ask_depth"],
+        "no_ask_depth": quotes["no_ask_depth"],
+        "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
+        "quote_snapshot_observed_at_utc": quote_observed_at_utc,
         "market_midpoint_probability": round(midpoint, 4) if midpoint is not None else None,
         "model_yes_probability": round(fair, 4),
         "model_minus_market": round(edge, 4) if edge is not None else None,

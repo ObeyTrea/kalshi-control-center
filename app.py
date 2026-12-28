@@ -9,7 +9,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 from decimal import Decimal, InvalidOperation
-from paper_engine import PaperEngine, PaperOrder
+from paper_engine import PaperEngine
 from btc_prediction import run_prediction, PredictionDataError
 from independent_btc import run_independent_prediction, IndependentSignalError
 from btc_reference_benchmark import build_reference_benchmark, record_reference_snapshot, ReferenceBenchmarkError
@@ -579,7 +579,30 @@ class Handler(BaseHTTPRequestHandler):
                 print("independent_btc_signal_error", type(exc).__name__, str(exc)[:250])
                 return self.json_response(502, {"error": "Independent BTC signal unavailable", "execution_allowed": False, "real_orders_sent": False})
         if self.path == "/api/paper/status":
-            return self.json_response(200, PAPER.status())
+            try:
+                PAPER.restore_from_neon()
+            except Exception as exc:
+                print("paper_ledger_restore_error", type(exc).__name__)
+            payload = PAPER.status()
+            try:
+                if PAPER.database_url:
+                    from neon_paper_fill_lifecycle import PaperFillLifecycle
+                    payload["paper_lifecycle"] = PaperFillLifecycle(
+                        database_url=PAPER.database_url,
+                        source_store=PAPER.source_store).status()
+                else:
+                    payload["paper_lifecycle"] = {
+                        "status": "NEON_REQUIRED",
+                        "orders_by_status": {s: 0 for s in
+                            ("SIGNAL","PENDING","PARTIALLY_FILLED","FILLED","REJECTED","EXPIRED","SETTLED")},
+                        "fill_records": 0, "filled_contracts": 0,
+                        "filled_all_in_cost_cents": 0,
+                        "execution_allowed": False, "real_orders_sent": False}
+            except Exception as exc:
+                print("paper_lifecycle_status_error", type(exc).__name__)
+                payload["paper_lifecycle"] = {"status":"UNAVAILABLE",
+                    "execution_allowed":False,"real_orders_sent":False}
+            return self.json_response(200, payload)
         if self.path == "/api/account/status":
             return self.json_response(200, private_account_snapshot())
         if self.path == "/api/account/reconciliation":
@@ -677,11 +700,11 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:
 <div class="card"><h2>Optional Demo order ticket · DEMO ONLY (mock funds, not your Production account)</h2><p class="muted">Uses Kalshi Demo funds only. One contract maximum per order; immediate-or-cancel. Confirm you are testing in Demo before submitting.</p><form id="demoOrder"><label>Demo market ticker<input id="demoTicker" required maxlength="100" placeholder="Paste a ticker from Demo markets"></label><label>Outcome<select id="demoOutcome"><option value="yes">Buy YES</option><option value="no">Buy NO</option></select></label><label>Limit price (¢)<input id="demoPrice" type="number" min="1" max="99" value="10" required></label><button type="submit">Submit Demo test order</button></form><p id="demoOrderMsg" class="status muted">No Demo order submitted.</p><h3>Demo order history</h3><button id="refreshDemoOrders" type="button">Refresh Demo orders</button><div id="demoOrders" class="muted">Load Demo orders after authentication.</div></div>
 <div class="card"><h2>Kalshi Production account · live connection (READ-ONLY)</h2><p id="accountStatus" class="muted">Checking configuration…</p><div class="grid"><div class="metric">Available balance<b id="accountBalance">—</b></div><div class="metric">Open positions<b id="accountPositions">—</b></div></div><p class="muted">This authenticated Production connection reads balance, positions, recent orders, and recent fills (up to three pages of 100 per collection). It cannot place, cancel, or modify orders. A next cursor means older recent-history pages remain; this is not a lifetime archive.</p><h3>Secure private-key file checklist</h3><ol><li>In Render, open this service → Environment → Secret Files.</li><li>Add the original Production private key file. Do not paste its contents into this app, ChatGPT, GitHub, or a normal environment variable.</li><li>Set the Secret File filename to <code>kalshi_production_private_key.pem</code>.</li><li>Its mounted path must be <code>/etc/secrets/kalshi_production_private_key.pem</code>. The app is configured to check that exact path.</li><li>Keep <code>KALSHI_API_KEY_ID</code> set to the matching Production API Key ID. Save and redeploy, then refresh this page.</li></ol><p id="keySetup" class="status muted">Checking private-key file…</p><p class="muted">The app checks file presence and PEM format without displaying or transmitting the key. A successful format check is not proof that the key matches; the read-only account test below must succeed. Render Secret Files are managed in Render, not uploaded through this page.</p></div>
 <div class="card"><h2>Paper risk controls</h2><div class="grid">
-<div class="metric">Max cost per paper trade<b>$0.50</b></div>
-<div class="metric">Daily loss limit<b>$2.00</b></div>
+<div class="metric">Max all-in cost per paper trade<b>$1,000.00</b></div>
+<div class="metric">Daily paper-loss limit<b>$100.00</b></div>
 <div class="metric">Open paper positions<b id="open">—</b></div>
 <div class="metric">Today's worst-case P/L<b id="worst">—</b></div>
-</div><p class="muted">Worst-case P/L includes realized results plus the full cost at risk in today's unsettled paper positions.</p></div>
+</div><p id="paperLifecycle" class="muted">Paper lifecycle counts loading…</p><p class="muted">Worst-case P/L includes realized results plus the full cost at risk in today's unsettled paper positions.</p></div>
 <div class="card"><h2>Bitcoin · 15-minute Production market</h2>
 <p id="btcMarketTitle" class="muted">Loading current Kalshi BTC market…</p>
 <div class="grid">
@@ -782,6 +805,8 @@ async function loadBtcPrediction(){
 }\nasync function loadPaper(){
  const r=await fetch('/api/paper/status');const d=await r.json();
  $('open').textContent=d.open_positions;$('worst').textContent=cents(d.daily_worst_case_pnl_cents);
+ const lc=d.paper_lifecycle||{}, counts=lc.orders_by_status||{};
+ $('paperLifecycle').textContent='Signals: '+(lc.signal_observations??0)+' · Paper orders: '+(lc.submitted_paper_orders??0)+' · Pending: '+(counts.PENDING??0)+' · Partial: '+(counts.PARTIALLY_FILLED??0)+' · Filled: '+(lc.fully_filled_trades??0)+' · Rejected: '+(counts.REJECTED??0)+' · Expired: '+(counts.EXPIRED??0)+' · Settled: '+(counts.SETTLED??0);
  $('history').innerHTML=d.history.map(t=>'<tr><td><code>'+esc(t.ticker)+'</code></td><td>'+esc(t.side.toUpperCase())+'</td><td>'+t.price_cents+'¢</td><td>'+t.quantity+'</td><td>'+cents(t.cost_cents)+'</td><td>'+(t.settled?'Settled':'Open')+'</td><td>'+(t.settled?cents(t.pnl_cents):'—')+'</td></tr>').join('')||'<tr><td colspan="7">No paper trades recorded.</td></tr>';
 }
 $('trade').addEventListener('submit',async e=>{e.preventDefault();const msg=$('tradeMsg');msg.textContent='Saving…';
@@ -826,16 +851,17 @@ refresh();setInterval(refresh,60000);
                 )
                 return self.json_response(201, {"environment": "demo", "real_money": False, "order": result})
             if self.path == "/api/paper/place":
-                result = PAPER.place(PaperOrder(
-                    ticker=data.get("ticker"),
-                    side=data.get("side"),
-                    price_cents=data.get("price_cents"),
-                    quantity=data.get("quantity", 1)
-                ))
-                return self.json_response(201, result)
+                return self.json_response(409, {
+                    "error": "Manual paper entries are disabled. A paper fill must be created from a timestamped, ticker-matched Kalshi executable ask/depth snapshot.",
+                    "execution_allowed": False,
+                    "real_order_sent": False,
+                })
             if self.path == "/api/paper/settle":
-                result = PAPER.settle(data.get("ticker"), data.get("outcome"))
-                return self.json_response(200, result)
+                return self.json_response(409, {
+                    "error": "Manual settlement is disabled. Paper P&L is updated only from the official Kalshi settlement archive.",
+                    "execution_allowed": False,
+                    "real_order_sent": False,
+                })
             return self.json_response(404, {"error":"Not found"})
         except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
             return self.json_response(400, {"error":str(exc)})

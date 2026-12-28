@@ -114,10 +114,17 @@ class PaperEngine:
             for row in rows:
                 created = int(row[6].timestamp())
                 settled_at = int(row[9].timestamp()) if row[9] else None
-                cur = local.execute("""INSERT OR IGNORE INTO trades
+                cur = local.execute("""INSERT INTO trades
                     (id,ticker,side,price_cents,quantity,cost_cents,created_at,
                      settled,pnl_cents,settled_at,fee_cents,slippage_cents)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET
+                     ticker=excluded.ticker, side=excluded.side,
+                     price_cents=excluded.price_cents, quantity=excluded.quantity,
+                     cost_cents=excluded.cost_cents, created_at=excluded.created_at,
+                     settled=excluded.settled, pnl_cents=excluded.pnl_cents,
+                     settled_at=excluded.settled_at, fee_cents=excluded.fee_cents,
+                     slippage_cents=excluded.slippage_cents""",
                     (row[0],row[1],row[2],row[3],row[4],row[5],created,
                      int(row[7]),row[8],settled_at,row[10] or 0,row[11] or 0))
                 restored += max(cur.rowcount, 0)

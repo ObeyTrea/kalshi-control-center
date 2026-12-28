@@ -39,8 +39,11 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
     settlement = _timestamp(prediction.get("close_time_utc"))
     if generated is None or settlement is None or generated >= settlement:
         return {"status": "PAPER_SKIPPED_NON_PRE_SETTLEMENT_TIMESTAMP", "real_order_sent": False}
-    quote_observed = _timestamp(prediction.get("quote_snapshot_observed_at_utc") or prediction.get("quote_observed_at_utc"))
-    if quote_observed is None or quote_observed > generated or quote_observed >= settlement:
+    quote_observed = _timestamp(prediction.get("quote_observed_at_utc"))
+    snapshot_observed = _timestamp(prediction.get("quote_snapshot_observed_at_utc"))
+    if (quote_observed is None or snapshot_observed is None
+            or quote_observed > generated or snapshot_observed > generated
+            or quote_observed >= settlement or snapshot_observed >= settlement):
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE_TIMESTAMP", "real_order_sent": False}
     side = prediction.get("candidate_side")
     if side not in ("yes", "no") or prediction.get("status") != "PREDICTION_AVAILABLE":
@@ -87,7 +90,7 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
             created_at=created_at, expires_at=min(settlement_at, created_at + 60),
             fee_cents=fee_each, slippage_cents=slip_each)
         quote = ExecutableQuote(
-            ticker=ticker, captured_at=int(quote_observed.timestamp()),
+            ticker=ticker, captured_at=int(snapshot_observed.timestamp()),
             yes_ask_cents=(math.ceil(float(prediction["yes_ask"])*100-1e-12)
                            if prediction.get("yes_ask") is not None else None),
             no_ask_cents=(math.ceil(float(prediction["no_ask"])*100-1e-12)
@@ -110,7 +113,7 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
             "minimum_edge_threshold": MIN_EDGE_THRESHOLD,
             "fee_rate": FEE_RATE,
             "quote_snapshot_source": quote.source,
-            "quote_snapshot_observed_at_utc": quote_observed.isoformat(),
+            "quote_snapshot_observed_at_utc": snapshot_observed.isoformat(),
             "executable_depth_contracts": depth,
             "execution_allowed": False,
             "real_order_sent": False,

@@ -303,6 +303,19 @@ def settlement_refresh_delay(status):
     return SETTLEMENT_REFRESH_SECONDS
 
 
+def _settle_paper_trades_after_import(import_result, settle=None):
+    """Settle paper fills only after official Kalshi outcomes have been stored."""
+    if not isinstance(import_result, dict) or import_result.get("status") not in ("IMPORTED", "PARTIAL"):
+        return {"status": "SKIPPED_NO_OFFICIAL_IMPORT", "settled": 0,
+                "real_order_sent": False}
+    if settle is None:
+        from paper_automation import settle_official_paper_trades
+        settle = settle_official_paper_trades
+    result = settle()
+    if not isinstance(result, dict):
+        raise TypeError("Paper settlement lifecycle returned an invalid result")
+    return result
+
 def start_official_settlement_collector():
     """Initialize storage at startup, then refresh official labels every 15 minutes."""
     database_url = _db_url()
@@ -323,6 +336,16 @@ def start_official_settlement_collector():
                 print("btc_official_settlement_storage_ready", "database", database_name, flush=True)
                 result = import_official_settlements(database_url=database_url, connect=lambda url: psycopg.connect(url, connect_timeout=10))
                 print("btc_official_settlement_import", json.dumps(result, default=str), flush=True)
+                if result.get("status") in ("IMPORTED", "PARTIAL"):
+                    try:
+                        paper_settlement = _settle_paper_trades_after_import(result)
+                        print("btc_official_paper_lifecycle_settlement",
+                              json.dumps(paper_settlement, default=str), flush=True)
+                    except Exception as settlement_exc:
+                        # Preserve the official import loop if the paper lifecycle
+                        # is temporarily unavailable; the next refresh retries it.
+                        print("btc_official_paper_lifecycle_settlement_error",
+                              type(settlement_exc).__name__, flush=True)
                 delay = settlement_refresh_delay(result.get("status"))
             except Exception as exc:
                 # Never log connection strings, request URLs, or market payloads.

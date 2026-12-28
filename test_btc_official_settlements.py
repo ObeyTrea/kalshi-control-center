@@ -193,6 +193,29 @@ class OfficialSettlementImporterTests(unittest.TestCase):
                     "/markets", "postgres://test", connect
                 )
 
+    def test_paper_lifecycle_settlement_runs_after_successful_official_import(self):
+        calls = []
+        result = importer._settle_paper_trades_after_import(
+            {"status": "IMPORTED"},
+            settle=lambda: calls.append("settled") or {
+                "status": "PAPER_SETTLEMENTS_PROCESSED",
+                "settled": 1,
+                "real_order_sent": False,
+            },
+        )
+        self.assertEqual(calls, ["settled"])
+        self.assertEqual(result["settled"], 1)
+        self.assertFalse(result["real_order_sent"])
+
+    def test_paper_lifecycle_settlement_is_skipped_without_official_import(self):
+        calls = []
+        result = importer._settle_paper_trades_after_import(
+            {"status": "ALREADY_RUNNING"},
+            settle=lambda: calls.append("settled"),
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(result["status"], "SKIPPED_NO_OFFICIAL_IMPORT")
+        self.assertFalse(result["real_order_sent"])
     def test_database_missing_does_not_start_or_enable_import(self):
         with patch.object(importer, "_db_url", return_value=None):
             result = importer.import_official_settlements(connect=lambda _url: None)

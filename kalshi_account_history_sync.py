@@ -157,8 +157,39 @@ def _paginate(get, endpoint, key, params=None, *, max_pages=MAX_PAGES_PER_SURFAC
     }
 
 
+def _discover_subaccounts(get):
+    """Read-only inventory. A restricted key may expose only its locked subaccount."""
+    payload = get("/portfolio/subaccounts/balances")
+    balances = _rows(payload, "subaccount_balances")
+    if not isinstance(balances, list) or not balances:
+        raise RuntimeError("Kalshi subaccount inventory returned no visible balances; account history sync is not certified.")
+    by_pair = {}
+    for row in balances:
+        if not isinstance(row, dict):
+            continue
+        number = row.get("subaccount_number")
+        exchange_index = row.get("exchange_index")
+        try:
+            number = int(number)
+            exchange_index = int(exchange_index) if exchange_index is not None else None
+        except (TypeError, ValueError):
+            raise RuntimeError("Kalshi subaccount inventory contained an invalid subaccount or exchange index.")
+        if not 0 <= number <= 63:
+            raise RuntimeError("Kalshi subaccount inventory returned an out-of-range subaccount number.")
+        key = (number, exchange_index)
+        by_pair[key] = {
+            "subaccount_number": number,
+            "exchange_index": exchange_index,
+            "balance": row.get("balance"),
+            "updated_ts": row.get("updated_ts"),
+        }
+    if not by_pair:
+        raise RuntimeError("Kalshi subaccount inventory contained no valid subaccount rows.")
+    return sorted(by_pair.values(), key=lambda item: (item["subaccount_number"], item["exchange_index"] or 0))
+
+
 def collect_authenticated_history(private_get):
-    """Collect live and archived account records, preserving endpoint provenance."""
+    """Collect live/archive account records for every subaccount visible to this API key."""
     started = _utc_now()
     sync_id = str(uuid.uuid4())
     get = lambda path: _retrying_authenticated_get(private_get, path)
@@ -167,87 +198,90 @@ def collect_authenticated_history(private_get):
         cutoff_payload = get("/historical/cutoff")
         cutoff = cutoff_payload if isinstance(cutoff_payload, dict) else {}
     except Exception as exc:
-        # A missing cutoff response is recorded as a coverage warning; the
-        # actual collections are still attempted and never labelled complete
-        # across archive boundaries without the cutoff metadata.
         cutoff = {"cutoff_read_error": type(exc).__name__}
 
-    subaccount_raw = os.environ.get("KALSHI_ACCOUNT_SUBACCOUNT", "").strip()
-    scope_params = {}
-    if subaccount_raw:
-        subaccount = int(subaccount_raw)
-        if not 0 <= subaccount <= 63:
+    inventory = _discover_subaccounts(get)
+    visible_numbers = sorted({item["subaccount_number"] for item in inventory})
+    configured = os.environ.get("KALSHI_ACCOUNT_SUBACCOUNT", "").strip()
+    if configured:
+        try:
+            requested = int(configured)
+        except ValueError:
+            raise ValueError("KALSHI_ACCOUNT_SUBACCOUNT must be an integer between 0 and 63")
+        if not 0 <= requested <= 63:
             raise ValueError("KALSHI_ACCOUNT_SUBACCOUNT must be between 0 and 63")
-        scope_params["subaccount"] = subaccount
-    surfaces = {
-        "orders_live": _paginate(get, "/portfolio/orders", "orders", scope_params),
-        "orders_historical": _paginate(get, "/historical/orders", "orders", scope_params),
-        "fills_live": _paginate(get, "/portfolio/fills", "fills", scope_params),
-        "fills_historical": _paginate(get, "/historical/fills", "fills", scope_params),
-        # Do not apply count_filter=position: it would hide fully exited
-        # markets that still carry historical realized P&L and fee evidence.
-        "positions_live": _paginate(
-            get, "/portfolio/positions", "market_positions",
-            {**scope_params, "settlement_status": "all"},
-        ),
-        "positions_historical": _paginate(
-            get, "/historical/positions", "market_positions", scope_params,
-        ),
-    }
-    merged = {}
-    for kind, names in (
-        ("orders", ("orders_live", "orders_historical")),
-        ("fills", ("fills_live", "fills_historical")),
-        ("positions", ("positions_live", "positions_historical")),
-    ):
-        by_id = {}
-        for surface_name in names:
-            for item in surfaces[surface_name]["items"]:
-                identity = item["identity_key"]
-                if identity not in by_id:
-                    by_id[identity] = dict(item)
-                else:
-                    existing = by_id[identity]
-                    for endpoint in item["source_endpoints"]:
-                        if endpoint not in existing["source_endpoints"]:
-                            existing["source_endpoints"].append(endpoint)
-                    # Keep the first raw record and record duplicates rather
-                    # than silently replacing an archived/live representation.
-        merged[kind] = list(by_id.values())
+        if requested not in visible_numbers:
+            raise RuntimeError("Configured subaccount is not present in the authenticated subaccount inventory.")
+        visible_numbers = [requested]
 
-    # The archived positions endpoint defaults to primary subaccount 0, while
-    # live portfolio endpoints can default to all visible subaccounts. Without
-    # an explicit scope, do not claim cross-surface position completeness.
-    scope_explicit = bool(subaccount_raw)
-    pagination_complete = all(not value["truncated"] for value in surfaces.values())
-    # Kalshi documents market_positions_last_updated_ts as a backfill horizon,
-    # not a guarantee that every older settled position has completed archive
-    # handoff. Therefore full historical position coverage cannot be certified
-    # solely from terminal cursors and cutoff metadata.
-    complete = False
-    scope_note = (
-        f"All account-history endpoints explicitly scoped to subaccount {subaccount_raw}."
-        if scope_explicit else
-        "Subaccount scope was not explicitly configured. Historical positions default to primary subaccount 0 while live portfolio positions may include all visible subaccounts; position coverage is therefore not certified complete."
+    surfaces = {}
+    merged = {"orders": {}, "fills": {}, "positions": {}}
+    endpoint_specs = (
+        ("orders_live", "/portfolio/orders", "orders", {}),
+        ("orders_historical", "/historical/orders", "orders", {}),
+        ("fills_live", "/portfolio/fills", "fills", {}),
+        ("fills_historical", "/historical/fills", "fills", {}),
+        ("positions_live", "/portfolio/positions", "market_positions", {"settlement_status": "all"}),
+        ("positions_historical", "/historical/positions", "market_positions", {}),
     )
+    for subaccount in visible_numbers:
+        scope = {"subaccount": subaccount}
+        for suffix, endpoint, key, extra in endpoint_specs:
+            name = suffix if len(visible_numbers) == 1 else f"subaccount_{subaccount}_{suffix}"
+            result = _paginate(get, endpoint, key, {**scope, **extra})
+            for item in result["items"]:
+                record = dict(item["record"])
+                record["collector_subaccount_number"] = subaccount
+                if key == "market_positions":
+                    record.setdefault("subaccount", subaccount)
+                item["record"] = record
+                item["subaccount_number"] = subaccount
+            surfaces[name] = result
+            kind = "positions" if key == "market_positions" else key
+            for item in result["items"]:
+                identity = item["identity_key"]
+                if identity not in merged[kind]:
+                    merged[kind][identity] = dict(item)
+                else:
+                    existing = merged[kind][identity]
+                    for source in item["source_endpoints"]:
+                        if source not in existing["source_endpoints"]:
+                            existing["source_endpoints"].append(source)
+                    existing["last_page"] = item["last_page"]
+                    existing["last_fetched_at_utc"] = item["last_fetched_at_utc"]
+
+    records = {kind: list(items.values()) for kind, items in merged.items()}
+    pagination_complete = all(not value["truncated"] for value in surfaces.values())
+    # A successful inventory only proves what this API key can see. Kalshi
+    # explicitly limits the response to one subaccount for restricted keys.
+    scope_note = (
+        "Subaccount inventory was read successfully and every returned subaccount was queried separately. "
+        "The inventory endpoint may return only the locked subaccount for a restricted API key; "
+        "API-key account-wide scope is not independently exposed by this endpoint."
+    )
+    complete = False
     return {
         "sync_id": sync_id,
         "started_at_utc": started,
         "completed_at_utc": _utc_now(),
         "cutoff": cutoff,
+        "subaccount_inventory": inventory,
+        "subaccount_numbers_queried": visible_numbers,
+        "inventory_scope": "visible_to_authenticated_api_key_may_be_restricted",
         "surfaces": surfaces,
-        "records": merged,
+        "records": records,
         "coverage_complete": complete,
         "pagination_complete": pagination_complete,
-        "account_scope": ("subaccount:" + subaccount_raw) if scope_explicit else "unspecified_api_key_scope",
-        "subaccount": int(subaccount_raw) if scope_explicit else None,
+        "account_scope": "discovered_subaccounts:" + ",".join(str(value) for value in visible_numbers),
+        "subaccount": visible_numbers[0] if len(visible_numbers) == 1 else None,
         "scope_note": scope_note,
         "coverage_note": (
-            "All live and historical endpoint cursors were exhausted. Full historical position coverage remains uncertified because Kalshi's position cutoff is a backfill horizon, not a guarantee of completed archive handoff. "
+            "All live and historical order, fill, and position cursors were exhausted for every subaccount visible to this API key. "
+            "Historical position coverage remains uncertified because the Kalshi position cutoff is a backfill horizon, not a guarantee of completed archive handoff. "
             + scope_note
             + (" Historical cutoff metadata was unavailable." if "cutoff_read_error" in cutoff else "")
             if pagination_complete else
-            "One or more account-history endpoint paginations did not complete; full historical coverage is not certified. " + scope_note
+            "One or more account-history endpoint paginations did not complete for the visible subaccounts; full historical coverage is not certified. " + scope_note
         ),
         "read_only": True,
         "orders_submitted": False,
@@ -255,7 +289,6 @@ def collect_authenticated_history(private_get):
         "execution_allowed": False,
         "real_orders_sent": False,
     }
-
 
 class NeonAccountHistoryStore:
     """Append-only authenticated account snapshots plus explicit ledger comparison."""
@@ -358,7 +391,8 @@ class NeonAccountHistoryStore:
                              "sync_id": snapshot["sync_id"],
                              "account_environment": "production",
                              "account_scope": snapshot.get("account_scope", "unspecified_api_key_scope"),
-                             "subaccount": snapshot.get("subaccount"),
+                             "subaccount": item.get("subaccount_number", snapshot.get("subaccount")),
+                             "subaccount_inventory_scope": snapshot.get("inventory_scope"),
                          }),
                          item["last_fetched_at_utc"]),
                     )
@@ -469,6 +503,8 @@ def run_account_history_sync(private_get, database_url=None, store=None):
         "coverage_note": snapshot["coverage_note"],
         "pagination_complete": snapshot["pagination_complete"],
         "account_scope": snapshot["account_scope"],
+        "subaccount_numbers_queried": snapshot.get("subaccount_numbers_queried", []),
+        "inventory_scope": snapshot.get("inventory_scope"),
     })
     return result
 

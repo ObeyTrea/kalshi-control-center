@@ -111,12 +111,13 @@ def signal_strength_score(edge):
 
 
 def candidate_side_from_edge(edge):
-    """Return the established >=3 percentage-point paper research candidate."""
-    if edge >= 0.03:
-        return "yes"
-    if edge <= -0.03:
-        return "no"
-    return None
+    """Return a directional paper candidate for any nonzero 1-999 score."""
+    if edge is None:
+        return None
+    value = float(edge)
+    if not math.isfinite(value) or value == 0:
+        return None
+    return "yes" if value > 0 else "no"
 
 def _get_current_market(now=None):
     now = time.time() if now is None else now

@@ -219,11 +219,12 @@ def collect_authenticated_history(private_get):
     # live portfolio endpoints can default to all visible subaccounts. Without
     # an explicit scope, do not claim cross-surface position completeness.
     scope_explicit = bool(subaccount_raw)
-    complete = (
-        "cutoff_read_error" not in cutoff
-        and all(not value["truncated"] for value in surfaces.values())
-        and scope_explicit
-    )
+    pagination_complete = all(not value["truncated"] for value in surfaces.values())
+    # Kalshi documents market_positions_last_updated_ts as a backfill horizon,
+    # not a guarantee that every older settled position has completed archive
+    # handoff. Therefore full historical position coverage cannot be certified
+    # solely from terminal cursors and cutoff metadata.
+    complete = False
     scope_note = (
         f"All account-history endpoints explicitly scoped to subaccount {subaccount_raw}."
         if scope_explicit else
@@ -237,13 +238,16 @@ def collect_authenticated_history(private_get):
         "surfaces": surfaces,
         "records": merged,
         "coverage_complete": complete,
+        "pagination_complete": pagination_complete,
         "account_scope": ("subaccount:" + subaccount_raw) if scope_explicit else "unspecified_api_key_scope",
         "subaccount": int(subaccount_raw) if scope_explicit else None,
         "scope_note": scope_note,
         "coverage_note": (
-            "Live and historical endpoints paginated to terminal cursors with an explicit subaccount scope."
-            if complete else
-            "One or more archive-cutoff, pagination, or account-scope checks failed; do not claim full historical coverage. " + scope_note
+            "All live and historical endpoint cursors were exhausted. Full historical position coverage remains uncertified because Kalshi's position cutoff is a backfill horizon, not a guarantee of completed archive handoff. "
+            + scope_note
+            + (" Historical cutoff metadata was unavailable." if "cutoff_read_error" in cutoff else "")
+            if pagination_complete else
+            "One or more account-history endpoint paginations did not complete; full historical coverage is not certified. " + scope_note
         ),
         "read_only": True,
         "orders_submitted": False,
@@ -273,7 +277,8 @@ class NeonAccountHistoryStore:
             """CREATE TABLE IF NOT EXISTS kalshi_account_history_sync_runs (
                 sync_id UUID PRIMARY KEY, started_at_utc TIMESTAMPTZ NOT NULL,
                 completed_at_utc TIMESTAMPTZ NOT NULL, coverage_complete BOOLEAN NOT NULL,
-                cutoff_json JSONB NOT NULL, surface_summary_json JSONB NOT NULL,
+                pagination_complete BOOLEAN NOT NULL, account_scope TEXT NOT NULL,
+                scope_note TEXT NOT NULL, cutoff_json JSONB NOT NULL, surface_summary_json JSONB NOT NULL,
                 reconciliation_json JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
             )""",
             """CREATE TABLE IF NOT EXISTS kalshi_account_history_records (
@@ -303,12 +308,14 @@ class NeonAccountHistoryStore:
             conn.execute(
                 """INSERT INTO kalshi_account_history_sync_runs
                    (sync_id, started_at_utc, completed_at_utc, coverage_complete,
-                    cutoff_json, surface_summary_json, reconciliation_json)
-                   VALUES (%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb)
+                    pagination_complete, account_scope, scope_note, cutoff_json,
+                    surface_summary_json, reconciliation_json)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb)
                    ON CONFLICT (sync_id) DO NOTHING""",
                 (uuid.UUID(snapshot["sync_id"]), snapshot["started_at_utc"],
                  snapshot["completed_at_utc"], snapshot["coverage_complete"],
-                 json.dumps(snapshot["cutoff"], default=str),
+                 snapshot["pagination_complete"], snapshot["account_scope"],
+                 snapshot["scope_note"], json.dumps(snapshot["cutoff"], default=str),
                  json.dumps(surface_summary, default=str),
                  json.dumps(reconciliation, default=str)),
             )
@@ -338,6 +345,7 @@ class NeonAccountHistoryStore:
         return {
             "sync_id": snapshot["sync_id"],
             "coverage_complete": snapshot["coverage_complete"],
+            "pagination_complete": snapshot["pagination_complete"],
             "saved": {kind: len(rows) for kind, rows in records.items()},
             "reconciliation": reconciliation,
             "ledger_written": True,
@@ -424,6 +432,8 @@ def run_account_history_sync(private_get, database_url=None, store=None):
         },
         "cutoff": snapshot["cutoff"],
         "coverage_note": snapshot["coverage_note"],
+        "pagination_complete": snapshot["pagination_complete"],
+        "account_scope": snapshot["account_scope"],
     })
     return result
 

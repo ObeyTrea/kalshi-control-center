@@ -10,6 +10,7 @@ import json
 import os
 import time
 import uuid
+import urllib.error
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from urllib.parse import urlencode
@@ -21,6 +22,27 @@ RETRYABLE = {429, 500, 502, 503, 504}
 
 def _utc_now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _retrying_authenticated_get(private_get, path, max_attempts=4):
+    """Retry transient authenticated GET failures without retrying auth errors."""
+    for attempt in range(max_attempts):
+        try:
+            return private_get(path)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in RETRYABLE or attempt + 1 >= max_attempts:
+                raise
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            try:
+                delay = float(retry_after) if retry_after is not None else 0.0
+            except (TypeError, ValueError):
+                delay = 0.0
+            time.sleep(min(20.0, max(delay, 2.0 ** (attempt + 1))))
+        except (urllib.error.URLError, TimeoutError):
+            if attempt + 1 >= max_attempts:
+                raise
+            time.sleep(min(8.0, 2.0 ** (attempt + 1)))
+    raise RuntimeError("Authenticated account history request exhausted retry attempts.")
 
 
 def _rows(payload, key):
@@ -72,7 +94,7 @@ def _identity(kind, row):
     ).hexdigest()
 
 
-def _paginate(private_get, endpoint, key, params=None, *, max_pages=MAX_PAGES_PER_SURFACE):
+def _paginate(get, endpoint, key, params=None, *, max_pages=MAX_PAGES_PER_SURFACE):
     base = dict(params or {})
     base["limit"] = PAGE_SIZE
     cursor = None
@@ -139,9 +161,10 @@ def collect_authenticated_history(private_get):
     """Collect live and archived account records, preserving endpoint provenance."""
     started = _utc_now()
     sync_id = str(uuid.uuid4())
+    get = lambda path: _retrying_authenticated_get(private_get, path)
     cutoff = {}
     try:
-        cutoff_payload = private_get("/historical/cutoff")
+        cutoff_payload = get("/historical/cutoff")
         cutoff = cutoff_payload if isinstance(cutoff_payload, dict) else {}
     except Exception as exc:
         # A missing cutoff response is recorded as a coverage warning; the

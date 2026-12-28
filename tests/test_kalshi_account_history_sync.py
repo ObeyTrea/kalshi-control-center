@@ -90,6 +90,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
                 return {"orders": [], "cursor": ""}
             if parsed.path.endswith("/fills"):
                 return {"fills": [], "cursor": ""}
+            if parsed.path.endswith("/settlements"):
+                return {"settlements": [], "cursor": ""}
             if parsed.path.endswith("/positions"):
                 return {"market_positions": [], "cursor": ""}
             raise AssertionError(path)

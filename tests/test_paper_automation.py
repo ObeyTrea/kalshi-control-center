@@ -65,7 +65,8 @@ class PaperAutomationTests(unittest.TestCase):
             "close_time_utc": "2026-12-26T10:05:00+00:00",
         }
         row.update(overrides)
-        row["signal_strength_score"] = signal_strength_score(row.get("model_minus_market"))
+        if "signal_strength_score" not in overrides:
+            row["signal_strength_score"] = signal_strength_score(row.get("model_minus_market"))
         return row
 
     def test_strong_edge_creates_one_fee_aware_paper_trade(self):

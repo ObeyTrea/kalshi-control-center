@@ -201,6 +201,7 @@ def start_production_readonly_verifier():
                     "position_count": len(snapshot.get("positions", [])),
                     "order_count": len(snapshot.get("orders", [])),
                     "fill_count": len(snapshot.get("fills", [])),
+                    "historical_sync": (snapshot.get("read_summary") or {}).get("historical_sync"),
                     "live_switch_enabled": os.environ.get("LIVE_TRADING_ENABLED") == "1",
                     "emergency_stop_active": os.environ.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() != "OFF",
                     "risk_ack_present": os.environ.get("LIVE_RISK_ACK") == "I_ACCEPT_LIVE_RISK_LIMITS",

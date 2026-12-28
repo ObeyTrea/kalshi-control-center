@@ -83,6 +83,10 @@ class BtcValidationTests(unittest.TestCase):
             "generated_at_utc": "2026-12-26T10:10:00+00:00",
             "feature_asof_utc": "2026-12-26T10:09:58+00:00",
             "quote_observed_at_utc": "2026-12-26T10:09:59+00:00",
+            "quote_snapshot_observed_at_utc": "2026-12-26T10:09:59+00:00",
+            "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
+            "yes_ask_depth": 100,
+            "no_ask_depth": 100,
             "settlement_outcome": "yes",
             "settlement_source": "KALSHI_OFFICIAL",
             "data_source": "CF_BRTI",
@@ -119,6 +123,56 @@ class BtcValidationTests(unittest.TestCase):
         result = evaluate_observations([row])
         self.assertEqual(result["qualifying_holdout_trades"], 0)
         self.assertEqual(result["holdout_markets"], 0)
+
+    def test_missing_executable_depth_does_not_count_as_a_qualifying_trade(self):
+        row = {
+            "market_ticker": "KXBTC15M-NO-DEPTH",
+            "generated_at_utc": "2026-12-26T10:10:00+00:00",
+            "feature_asof_utc": "2026-12-26T10:09:58+00:00",
+            "quote_observed_at_utc": "2026-12-26T10:09:59+00:00",
+            "quote_snapshot_observed_at_utc": "2026-12-26T10:09:59+00:00",
+            "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
+            "yes_ask_depth": None,
+            "no_ask_depth": 100,
+            "settlement_time_utc": "2026-12-26T10:15:00+00:00",
+            "settlement_outcome": "yes",
+            "settlement_source": "KALSHI_OFFICIAL",
+            "data_source": "CF_BRTI",
+            "yes_ask": 0.55,
+            "no_ask": 0.46,
+            "model_yes_probability": 0.60,
+            "market_midpoint_probability": 0.545,
+        }
+        result = evaluate_observations([row])
+        self.assertEqual(result["holdout_markets"], 1)
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+        self.assertIsNone(result["fee_and_slippage_adjusted_pnl_cents"])
+
+    def test_post_prediction_or_non_orderbook_snapshot_does_not_count_trade(self):
+        base = {
+            "market_ticker": "KXBTC15M-BAD-BOOK",
+            "generated_at_utc": "2026-12-26T10:10:00+00:00",
+            "feature_asof_utc": "2026-12-26T10:09:58+00:00",
+            "quote_observed_at_utc": "2026-12-26T10:09:59+00:00",
+            "quote_snapshot_observed_at_utc": "2026-12-26T10:10:01+00:00",
+            "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
+            "yes_ask_depth": 100,
+            "no_ask_depth": 100,
+            "settlement_time_utc": "2026-12-26T10:15:00+00:00",
+            "settlement_outcome": "yes",
+            "settlement_source": "KALSHI_OFFICIAL",
+            "data_source": "CF_BRTI",
+            "yes_ask": 0.55,
+            "no_ask": 0.46,
+            "model_yes_probability": 0.60,
+            "market_midpoint_probability": 0.545,
+        }
+        result = evaluate_observations([base])
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+        base["quote_snapshot_observed_at_utc"] = "2026-12-26T10:09:59+00:00"
+        base["quote_snapshot_source"] = "UNVERIFIED_FEED"
+        result = evaluate_observations([base])
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
 
 
 if __name__ == "__main__":

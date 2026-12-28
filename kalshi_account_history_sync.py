@@ -180,18 +180,18 @@ def collect_authenticated_history(private_get):
             raise ValueError("KALSHI_ACCOUNT_SUBACCOUNT must be between 0 and 63")
         scope_params["subaccount"] = subaccount
     surfaces = {
-        "orders_live": _paginate(private_get, "/portfolio/orders", "orders", scope_params),
-        "orders_historical": _paginate(private_get, "/historical/orders", "orders", scope_params),
-        "fills_live": _paginate(private_get, "/portfolio/fills", "fills", scope_params),
-        "fills_historical": _paginate(private_get, "/historical/fills", "fills", scope_params),
+        "orders_live": _paginate(get, "/portfolio/orders", "orders", scope_params),
+        "orders_historical": _paginate(get, "/historical/orders", "orders", scope_params),
+        "fills_live": _paginate(get, "/portfolio/fills", "fills", scope_params),
+        "fills_historical": _paginate(get, "/historical/fills", "fills", scope_params),
         # Do not apply count_filter=position: it would hide fully exited
         # markets that still carry historical realized P&L and fee evidence.
         "positions_live": _paginate(
-            private_get, "/portfolio/positions", "market_positions",
+            get, "/portfolio/positions", "market_positions",
             {**scope_params, "settlement_status": "all"},
         ),
         "positions_historical": _paginate(
-            private_get, "/historical/positions", "market_positions", scope_params,
+            get, "/historical/positions", "market_positions", scope_params,
         ),
     }
     merged = {}

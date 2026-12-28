@@ -222,6 +222,7 @@ def run_prediction(brti_client=None):
         "market_ticker": market["ticker"],
         "market_title": market.get("title") or market.get("subtitle") or "BTC price up in next 15 mins?",
         "close_time_utc": datetime.fromtimestamp(close_ts, timezone.utc).isoformat(),
+        "feature_asof_utc": features["feature_asof_utc"],
         "quote_observed_at_utc": quote_observed_at_utc,
         "seconds_left": round(seconds_left, 1),
         "target_price_usd": round(target, 2),

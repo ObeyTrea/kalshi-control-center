@@ -1,4 +1,4 @@
-"""Read-only Production account snapshot using Kalshi's authenticated GET API."""
+"""Read-only Production account snapshots with bounded, cursor-safe pagination."""
 from __future__ import annotations
 
 from urllib.parse import urlencode
@@ -18,16 +18,28 @@ def _cursor(payload: dict):
     return value
 
 
+def _timestamp(row: dict):
+    if not isinstance(row, dict):
+        return None
+    return (row.get("created_time") or row.get("ts") or
+            row.get("settled_time") or row.get("last_updated_ts"))
+
+
 def _read_collection(private_get, endpoint: str, collection_key: str,
                      base_params: dict | None = None, page_size: int = 100,
-                     max_pages: int = 3) -> dict:
+                     max_pages: int = 100) -> dict:
+    """Read sequential pages; fail closed on repeated cursors or invalid bounds."""
+    if type(page_size) is not int or not 1 <= page_size <= 1000:
+        raise ValueError("page_size must be an integer from 1 through 1000")
+    if type(max_pages) is not int or not 1 <= max_pages <= 1000:
+        raise ValueError("max_pages must be an integer from 1 through 1000")
     params = dict(base_params or {})
     params["limit"] = page_size
     cursor = None
     seen = set()
     rows = []
     pages = 0
-    for _ in range(max_pages):
+    while pages < max_pages:
         request_params = dict(params)
         if cursor:
             if cursor in seen:
@@ -40,48 +52,54 @@ def _read_collection(private_get, endpoint: str, collection_key: str,
         cursor = _cursor(payload)
         if not cursor:
             break
+    times = sorted(str(value) for value in (_timestamp(row) for row in rows) if value)
     return {
         "items": rows,
         "count": len(rows),
         "pages_read": pages,
         "next_cursor": cursor,
         "truncated": bool(cursor),
+        "oldest_timestamp": times[0] if times else None,
+        "newest_timestamp": times[-1] if times else None,
     }
 
 
-def read_private_account(private_get, page_size: int = 100, max_pages: int = 3) -> dict:
-    """Read balance, non-zero positions, recent orders and recent fills; never writes."""
+def read_private_account(private_get, page_size: int = 100,
+                         max_pages: int = 100) -> dict:
+    """Read balance, positions, orders, fills, and settlements; never writes."""
     balance = private_get("/portfolio/balance")
-    positions = _read_collection(
-        private_get, "/portfolio/positions", "market_positions",
-        {"count_filter": "position"}, page_size, max_pages,
-    )
-    orders = _read_collection(
-        private_get, "/portfolio/orders", "orders", {}, page_size, max_pages,
-    )
-    fills = _read_collection(
-        private_get, "/portfolio/fills", "fills", {}, page_size, max_pages,
-    )
-    return {
-        "balance": balance,
-        "positions": positions["items"],
-        "orders": orders["items"],
-        "fills": fills["items"],
-        "read_summary": {
-            "positions_count": positions["count"],
-            "orders_count": orders["count"],
-            "fills_count": fills["count"],
-            "positions_pages_read": positions["pages_read"],
-            "orders_pages_read": orders["pages_read"],
-            "fills_pages_read": fills["pages_read"],
-            "positions_truncated": positions["truncated"],
-            "orders_truncated": orders["truncated"],
-            "fills_truncated": fills["truncated"],
-            "positions_next_cursor": positions["next_cursor"],
-            "orders_next_cursor": orders["next_cursor"],
-            "fills_next_cursor": fills["next_cursor"],
-            "read_only": True,
-            "orders_submitted": False,
-            "orders_cancelled": False,
-        },
+    collections = {
+        "positions": _read_collection(
+            private_get, "/portfolio/positions", "market_positions",
+            {"count_filter": "position"}, page_size, max_pages,
+        ),
+        "orders": _read_collection(
+            private_get, "/portfolio/orders", "orders", {}, page_size, max_pages,
+        ),
+        "fills": _read_collection(
+            private_get, "/portfolio/fills", "fills", {}, page_size, max_pages,
+        ),
+        "settlements": _read_collection(
+            private_get, "/portfolio/settlements", "settlements", {}, page_size, max_pages,
+        ),
     }
+    result = {"balance": balance}
+    for name, collection in collections.items():
+        result[name] = collection["items"]
+    summary = {}
+    for name, collection in collections.items():
+        summary[f"{name}_count"] = collection["count"]
+        summary[f"{name}_pages_read"] = collection["pages_read"]
+        summary[f"{name}_truncated"] = collection["truncated"]
+        summary[f"{name}_next_cursor"] = collection["next_cursor"]
+        summary[f"{name}_oldest_timestamp"] = collection["oldest_timestamp"]
+        summary[f"{name}_newest_timestamp"] = collection["newest_timestamp"]
+    summary.update({
+        "read_only": True,
+        "orders_submitted": False,
+        "orders_cancelled": False,
+        "max_pages_per_collection": max_pages,
+        "page_size": page_size,
+    })
+    result["read_summary"] = summary
+    return result

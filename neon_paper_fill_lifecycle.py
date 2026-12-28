@@ -383,10 +383,9 @@ class PaperFillLifecycle:
             submitted=db.execute("""SELECT COUNT(*) FROM public.btc_paper_orders
                 WHERE source_store=%s""",(self.source_store,)).fetchone()[0]
         counts={row[0]:row[1] for row in rows}
-        counts["SIGNAL"] = signal_orders
         fully_filled = counts.get("FILLED",0) + counts.get("SETTLED",0)
         return {"orders_by_status":{s:counts.get(s,0) for s in STATUSES},
-                "signal_observations":signals,
+                "signal_observations":signals,"signal_orders":signal_orders,
                 "submitted_paper_orders":submitted,
                 "fully_filled_trades":fully_filled,
                 "fill_records":fills[0],"filled_contracts":fills[1],

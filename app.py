@@ -857,8 +857,11 @@ refresh();setInterval(refresh,60000);
                     "real_order_sent": False,
                 })
             if self.path == "/api/paper/settle":
-                result = PAPER.settle(data.get("ticker"), data.get("outcome"))
-                return self.json_response(200, result)
+                return self.json_response(409, {
+                    "error": "Manual settlement is disabled. Paper P&L is updated only from the official Kalshi settlement archive.",
+                    "execution_allowed": False,
+                    "real_order_sent": False,
+                })
             return self.json_response(404, {"error":"Not found"})
         except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
             return self.json_response(400, {"error":str(exc)})

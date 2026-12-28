@@ -115,8 +115,10 @@ def record_observation(prediction, database_url=None, connect=None):
 
 
 def _fee_cents(price):
-    """Kalshi taker fee, rounded up to a cent for one contract."""
-    return math.ceil(FEE_RATE * price * (1.0 - price) * 100.0 - 1e-12)
+    """Kalshi taker fee on the executable whole-cent price, rounded up."""
+    price_cents = math.ceil(float(price) * 100.0 - 1e-12)
+    executable_price = price_cents / 100.0
+    return math.ceil(FEE_RATE * executable_price * (1.0 - executable_price) * 100.0 - 1e-12)
 
 
 def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIPPAGE_CENTS):
@@ -152,6 +154,7 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
             continue
         valid.append({
             "ticker": row.get("market_ticker"),
+            "candidate_side": row.get("candidate_side"),
             "time": row.get("settlement_time_utc") or row.get("settled_at_utc"),
             "generated_at_utc": row.get("generated_at_utc"),
             "settlement_time_utc": row.get("settlement_time_utc"),
@@ -188,6 +191,10 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
             # Historical rows without a persisted score are not retroactively
             # assigned one; only source-recorded 1-999 scores qualify.
             score = row.get("signal_strength_score")
+            # A historical non-candidate is not retroactively promoted just
+            # because its stored probability gap would now point in a direction.
+            if row.get("candidate_side") != side:
+                continue
             if (isinstance(score, bool) or not isinstance(score, int)
                     or not MIN_SIGNAL_STRENGTH_SCORE <= score <= MAX_SIGNAL_STRENGTH_SCORE
                     or directional_edge <= 0):
@@ -300,6 +307,7 @@ def validation_status(database_url=None, connect=None):
             "quote_observed_at_utc": payload.get("quote_observed_at_utc"),
             "quote_snapshot_observed_at_utc": payload.get("quote_snapshot_observed_at_utc"),
             "quote_snapshot_source": payload.get("quote_snapshot_source"),
+            "candidate_side": payload.get("candidate_side"),
             "signal_strength_score": payload.get("signal_strength_score"),
             "yes_ask_depth": payload.get("yes_ask_depth"),
             "no_ask_depth": payload.get("no_ask_depth"),

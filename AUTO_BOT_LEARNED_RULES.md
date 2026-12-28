@@ -22,15 +22,13 @@ This is the operating handoff for the existing `kalshi-control-center` applicati
 5. Require timezone-aware timestamps in causal order: feature-as-of <= quote-observed <= prediction-generated < market settlement. Prediction generation must also be strictly before settlement. Never use retrieval time as a substitute for an exchange quote timestamp.
 6. Directional model edge is model YES probability minus market midpoint for YES, and the inverse for NO. A 1–999 signal-strength score is only a linear ranking scale; it is not a percentage, confidence probability, or expected return.
 
-## Overlapping paper-edge tiers
+## Paper-entry signal-strength rule
 
-Use these thresholds together, with one paper entry per market ticker:
-
-- 5.0% minimum qualifying directional edge.
-- 5.5%, 6.0%, and 7.0% are additional overlapping tiers.
-- Example: 5.8% qualifies for 5.0% and 5.5%; 6.4% qualifies for 5.0%, 5.5%, and 6.0%; 7.0% qualifies for all four.
-- Tier membership is metadata for the same one paper trade, never four separate entries.
-- Choose at most one side per market; block a duplicate while an unsettled paper position exists.
+- Use the persisted integer signal-strength score range 1–999 as the paper-entry criterion.
+- The score is a ranking scale, not a literal probability, confidence percentage, percent edge, or expected return.
+- Require the recorded candidate side to agree with the model's directional edge, a causal timestamp chain, a trusted executable Kalshi orderbook quote, and sufficient ask depth.
+- One paper entry per qualifying market; never create multiple entries for overlapping score bands or duplicate an unsettled market.
+- Preserve the score that was actually recorded at prediction time. Never retroactively assign a score to historical observations that lack one.
 
 ## Paper ledger and risk
 
@@ -53,6 +51,9 @@ Use these thresholds together, with one paper entry per market ticker:
 
 ## ChatGPT collaboration and shared records
 
+- The shared read-only status endpoint is `GET /api/btc/connected-status` (authenticated). It joins the latest persisted BTC signal, paper orders/fills and their source-observation match, and actual-account history sync coverage into one audit response.
+- Paper orders are linked to their source observation by the same market ticker and a generated/created timestamp difference of at most two seconds. Unmatched orders are reported; they are never silently attributed to a signal.
+- The endpoint uses a read-only database transaction. It does not create observations, paper orders/fills, account records, or settlements.
 - Render's Auto-Bot remains the authoritative writer for timestamped market observations, CF-BRTI benchmark snapshots, paper-trade lifecycle, and official Kalshi settlement joins.
 - The same Neon `kalshi_ledger` database contains `public.btc_chatgpt_reviews`, an append-only research annotation table for ChatGPT reviews.
 - Each ChatGPT review must use a unique `review_key`, cite the source observation IDs and/or observation cutoff, and separate factual findings from proposed follow-up research.

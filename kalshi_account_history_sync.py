@@ -10,6 +10,7 @@ import json
 import os
 import time
 import uuid
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
@@ -42,6 +43,13 @@ def _cursor(payload):
 
 def _cursor_hash(value):
     return hashlib.sha256(str(value or "").encode()).hexdigest() if value else None
+
+
+def _same_number(left, right):
+    try:
+        return Decimal(str(left)) == Decimal(str(right))
+    except (InvalidOperation, TypeError, ValueError):
+        return str(left) == str(right)
 
 
 def _identity(kind, row):
@@ -273,7 +281,7 @@ class NeonAccountHistoryStore:
                     cutoff_json, surface_summary_json, reconciliation_json)
                    VALUES (%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb)
                    ON CONFLICT (sync_id) DO NOTHING""",
-                (snapshot["sync_id"], snapshot["started_at_utc"],
+                (uuid.UUID(snapshot["sync_id"]), snapshot["started_at_utc"],
                  snapshot["completed_at_utc"], snapshot["coverage_complete"],
                  json.dumps(snapshot["cutoff"], default=str),
                  json.dumps(surface_summary, default=str),
@@ -287,7 +295,7 @@ class NeonAccountHistoryStore:
                             source_endpoints,provenance_json,fetched_at_utc)
                            VALUES (%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s)
                            ON CONFLICT (sync_id,record_type,identity_key) DO NOTHING""",
-                        (snapshot["sync_id"], kind, item["identity_key"],
+                        (uuid.UUID(snapshot["sync_id"]), kind, item["identity_key"],
                          json.dumps(item["record"], default=str),
                          json.dumps(item["source_endpoints"]),
                          json.dumps({
@@ -347,7 +355,7 @@ class NeonAccountHistoryStore:
                 "ticker": str(actual.get("ticker") or actual.get("market_ticker") or "") == str(local[1] or ""),
                 "side": str(actual.get("side") or "") == str(local[2] or ""),
                 "action": str(actual.get("action") or "") == str(local[3] or ""),
-                "count": str(actual.get("count_fp", actual.get("count", ""))) == str(local[4]),
+                "count": _same_number(actual.get("count_fp", actual.get("count", "")), local[4]),
             }
             if not all(checks.values()):
                 order_mismatches.append({"exchange_order_id": order_id, "checks": checks})

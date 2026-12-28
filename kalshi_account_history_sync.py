@@ -413,9 +413,23 @@ class NeonAccountHistoryStore:
             }
             if not all(checks.values()):
                 order_mismatches.append({"exchange_order_id": order_id, "checks": checks})
+        fill_mismatches = []
+        for fill_id in fill_matches:
+            actual = account_fills[fill_id]
+            local = local_fills[fill_id]
+            checks = {
+                "exchange_order_id": str(actual.get("order_id") or "") == str(local[1] or ""),
+                "ticker": str(actual.get("ticker") or actual.get("market_ticker") or "") == str(local[2] or ""),
+                "side": str(actual.get("side") or "") == str(local[3] or ""),
+                "action": str(actual.get("action") or "") == str(local[4] or ""),
+                "count": _same_number(actual.get("count_fp", actual.get("count", "")), local[5]),
+            }
+            if not all(checks.values()):
+                fill_mismatches.append({"fill_id": fill_id, "checks": checks})
         has_unmatched = bool(order_missing or fill_missing or ledger_order_only or ledger_fill_only)
+        has_mismatches = bool(order_mismatches or fill_mismatches)
         reconciliation_status = (
-            "MATCHED_WITH_DIFFERENCES" if order_mismatches
+            "MATCHED_WITH_DIFFERENCES" if has_mismatches
             else "UNMATCHED_RECORDS" if has_unmatched
             else "RECONCILED_BY_ID"
         )
@@ -433,6 +447,7 @@ class NeonAccountHistoryStore:
             "ledger_orders_not_in_account_snapshot": ledger_order_only,
             "ledger_fills_not_in_account_snapshot": ledger_fill_only,
             "order_field_mismatches": order_mismatches,
+            "fill_field_mismatches": fill_mismatches,
             "position_reconciliation": "POSITIONS_CAPTURED_SEPARATELY_NO_EXISTING_ACCOUNT_POSITION_TABLE",
             "paper_ledger_touched": False,
             "note": "The existing orders/fills tables are compared read-only by exchange IDs. Actual account records are stored only in kalshi_account_history_records.",

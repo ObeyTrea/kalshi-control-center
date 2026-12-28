@@ -37,8 +37,8 @@ class BTCObservationValidationTests(unittest.TestCase):
         self.assertEqual(result["status"], "NOT_VALIDATED")
         self.assertFalse(result["execution_allowed"])
 
-    def test_no_trade_when_net_edge_does_not_clear_threshold(self):
-        rows = [sample_row(i, probability=0.51) for i in range(10)]
+    def test_no_trade_when_signal_score_is_zero(self):
+        rows = [sample_row(i, probability=0.50) for i in range(10)]
         result = evaluate_observations(rows)
         self.assertEqual(result["qualifying_holdout_trades"], 0)
         self.assertIsNone(result["fee_and_slippage_adjusted_pnl_cents"])

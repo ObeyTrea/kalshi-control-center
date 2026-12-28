@@ -24,6 +24,10 @@ class PaperAutomationTests(unittest.TestCase):
             "model_minus_market": 0.08,
             "yes_ask": 0.40,
             "no_ask": 0.61,
+            "yes_ask_depth": 5,
+            "no_ask_depth": 5,
+            "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
+            "quote_snapshot_observed_at_utc": "2026-12-26T09:59:59+00:00",
             "quote_observed_at_utc": "2026-12-26T09:59:59+00:00",
             "generated_at_utc": "2026-12-26T10:00:00+00:00",
             "close_time_utc": "2026-12-26T10:05:00+00:00",
@@ -66,6 +70,20 @@ class PaperAutomationTests(unittest.TestCase):
         self.assertEqual(result["qualifying_edge_tiers"], [0.05, 0.055])
         self.assertEqual(result["signal_strength_score"], 58)
         self.assertIn("not a percentage", result["signal_strength_scale"])
+
+    def test_missing_executable_depth_never_records_a_fill(self):
+        result = paper_trade_qualifying_prediction(
+            self.prediction(yes_ask_depth=None), self.engine
+        )
+        self.assertEqual(result["status"], "PAPER_SKIPPED_MISSING_EXECUTABLE_DEPTH")
+        self.assertEqual(self.engine.status()["paper_trades"], 0)
+
+    def test_zero_executable_depth_never_records_a_fill(self):
+        result = paper_trade_qualifying_prediction(
+            self.prediction(yes_ask_depth=0), self.engine
+        )
+        self.assertEqual(result["status"], "PAPER_SKIPPED_INSUFFICIENT_EXECUTABLE_DEPTH")
+        self.assertEqual(self.engine.status()["paper_trades"], 0)
 
     def test_weak_edge_does_not_create_a_trade(self):
         result = paper_trade_qualifying_prediction(

@@ -329,12 +329,16 @@ class PaperFillLifecycle:
                 WHERE o.source_store=%s""",(self.source_store,)).fetchone()
             settled=db.execute("""SELECT COUNT(*) FROM public.btc_paper_orders
                 WHERE source_store=%s AND status='SETTLED'""",(self.source_store,)).fetchone()[0]
+            signal_orders=db.execute("""SELECT COUNT(*) FROM public.btc_paper_order_events e
+                JOIN public.btc_paper_orders o USING(order_id)
+                WHERE o.source_store=%s AND e.new_status='SIGNAL'""",
+                (self.source_store,)).fetchone()[0]
             signals=db.execute("""SELECT COUNT(*) FROM public.btc_signal_observations
                 WHERE candidate_side IS NOT NULL""").fetchone()[0]
             submitted=db.execute("""SELECT COUNT(*) FROM public.btc_paper_orders
                 WHERE source_store=%s""",(self.source_store,)).fetchone()[0]
         counts={row[0]:row[1] for row in rows}
-        counts["SIGNAL"] = signals
+        counts["SIGNAL"] = signal_orders
         fully_filled = counts.get("FILLED",0) + counts.get("SETTLED",0)
         return {"orders_by_status":{s:counts.get(s,0) for s in STATUSES},
                 "signal_observations":signals,

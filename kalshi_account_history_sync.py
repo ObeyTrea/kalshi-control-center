@@ -291,6 +291,26 @@ class NeonAccountHistoryStore:
             )""",
             """CREATE INDEX IF NOT EXISTS kalshi_account_history_records_identity_idx
                 ON kalshi_account_history_records(record_type, identity_key)""",
+            """CREATE OR REPLACE FUNCTION reject_kalshi_account_history_mutation()
+                RETURNS trigger LANGUAGE plpgsql AS $
+                BEGIN
+                    RAISE EXCEPTION 'Kalshi account-history snapshots are append-only';
+                END;
+                $""",
+            """DO $
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'kalshi_account_history_runs_immutable') THEN
+                        CREATE TRIGGER kalshi_account_history_runs_immutable
+                        BEFORE UPDATE OR DELETE ON kalshi_account_history_sync_runs
+                        FOR EACH ROW EXECUTE FUNCTION reject_kalshi_account_history_mutation();
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'kalshi_account_history_records_immutable') THEN
+                        CREATE TRIGGER kalshi_account_history_records_immutable
+                        BEFORE UPDATE OR DELETE ON kalshi_account_history_records
+                        FOR EACH ROW EXECUTE FUNCTION reject_kalshi_account_history_mutation();
+                    END IF;
+                END;
+                $""",
         ]
         with self._connect() as conn:
             for statement in statements:

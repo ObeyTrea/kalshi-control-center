@@ -548,6 +548,19 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("btc_official_settlement_status_error", type(exc).__name__)
                 return self.json_response(503, {"status": "UNAVAILABLE", "official_settlements": 0, "execution_allowed": False})
+        if self.path == "/api/btc/connected-status":
+            try:
+                from btc_connected_status import connected_pipeline_status
+                return self.json_response(200, connected_pipeline_status())
+            except Exception as exc:
+                print("btc_connected_status_error", type(exc).__name__)
+                return self.json_response(503, {
+                    "status": "CONNECTED_STATUS_UNAVAILABLE",
+                    "connected": False,
+                    "books_remain_separate": True,
+                    "execution_allowed": False,
+                    "real_orders_sent": False,
+                })
         if self.path == "/api/btc/storage/status":
             try:
                 from hourly_observation import storage_status

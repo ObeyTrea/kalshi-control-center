@@ -56,7 +56,8 @@ class PaperFillLifecycle:
                 quantity INTEGER NOT NULL CHECK(quantity > 0),
                 contract_cost_cents INTEGER NOT NULL, fee_cents INTEGER NOT NULL,
                 slippage_cents INTEGER NOT NULL, all_in_cost_cents INTEGER NOT NULL,
-                quote_json TEXT NOT NULL
+                quote_json TEXT NOT NULL,
+                UNIQUE(order_id, quote_captured_at)
             )""")
             db.execute("""CREATE TABLE IF NOT EXISTS paper_order_events (
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT NOT NULL,
@@ -138,6 +139,13 @@ class PaperFillLifecycle:
                 return reject("missing executable quote snapshot")
             if quote.ticker != order["ticker"]:
                 return reject("quote ticker does not match paper order")
+            replay = db.execute("""SELECT fill_id,quantity,price_cents,all_in_cost_cents
+                FROM paper_fills WHERE order_id=? AND quote_captured_at=?""",
+                (order_id,quote.captured_at)).fetchone()
+            if replay:
+                return {"order_id":order_id,"fill_id":replay["fill_id"],
+                        "status":order["status"],"filled_qty":order["filled_qty"],
+                        "idempotent_replay":True}
             if type(quote.captured_at) is not int or quote.captured_at < order["created_at"]:
                 return reject("quote timestamp is missing or predates the paper signal")
             if quote.captured_at >= quote.settlement_at or now >= quote.settlement_at:

@@ -144,6 +144,7 @@ class BtcValidationTests(unittest.TestCase):
             "no_ask": 0.46,
             "model_yes_probability": 0.60,
             "market_midpoint_probability": 0.545,
+            "candidate_side": "yes",
         }
         result = evaluate_observations([row])
         self.assertEqual(result["holdout_markets"], 1)

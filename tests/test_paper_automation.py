@@ -59,6 +59,7 @@ class PaperAutomationTests(unittest.TestCase):
             "yes_ask_depth": 5,
             "no_ask_depth": 5,
             "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
+            "feature_asof_utc": "2026-12-26T09:59:58+00:00",
             "quote_snapshot_observed_at_utc": "2026-12-26T09:59:59+00:00",
             "quote_observed_at_utc": "2026-12-26T09:59:59+00:00",
             "generated_at_utc": "2026-12-26T10:00:00+00:00",
@@ -130,6 +131,17 @@ class PaperAutomationTests(unittest.TestCase):
             self.assertEqual(result["status"], "PAPER_SKIPPED_INVALID_QUOTE_TIMESTAMP")
             self.assertEqual(self.engine.status()["paper_trades"], 0)
 
+    def test_untrusted_orderbook_source_never_qualifies(self):
+        result = paper_automation.paper_trade_qualifying_prediction(
+            self.prediction(quote_snapshot_source="SYNTHETIC"), self.engine)
+        self.assertEqual(result["status"], "PAPER_SKIPPED_UNTRUSTED_QUOTE_SOURCE")
+        self.assertEqual(self.engine.status()["paper_trades"], 0)
+
+    def test_feature_timestamp_must_precede_quotes(self):
+        result = paper_automation.paper_trade_qualifying_prediction(
+            self.prediction(feature_asof_utc="2026-12-26T10:00:00+00:00"), self.engine)
+        self.assertEqual(result["status"], "PAPER_SKIPPED_INVALID_QUOTE_TIMESTAMP")
+        self.assertEqual(self.engine.status()["paper_trades"], 0)
     def test_prediction_at_or_after_settlement_is_never_qualified(self):
         for timestamp in ("2026-12-26T10:05:00+00:00",
                           "2026-12-26T10:06:00+00:00", None):

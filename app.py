@@ -17,6 +17,7 @@ from kalshi_demo import KalshiDemoClient, demo_status
 from demo_auto import run_demo_prediction_order, reconcile_demo_orders
 from kalshi_live import KalshiLiveOrderClient
 from position_reconciliation import reconcile_position_books
+from kalshi_account_history_sync import start_account_history_collector
 from live_auto import start_live_hourly_scheduler, seconds_until_next_quarter_hour
 from btc_official_settlements import start_official_settlement_collector
 from hourly_observation import start_quarter_hour_observation_collector
@@ -951,6 +952,7 @@ if __name__ == "__main__":
     start_demo_lifecycle_probe()
     start_demo_readonly_verifier()
     start_production_readonly_verifier()
+    start_account_history_collector(kalshi_private_get)
     start_production_reconciliation_worker()
     start_official_settlement_collector()
     start_quarter_hour_observation_collector()

@@ -111,6 +111,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
                 return {"orders": [], "cursor": ""}
             if parsed.path.endswith("/fills"):
                 return {"fills": [], "cursor": ""}
+            if parsed.path.endswith("/settlements"):
+                return {"settlements": [], "cursor": ""}
             if parsed.path.endswith("/positions"):
                 return {"market_positions": [], "cursor": ""}
             raise AssertionError(path)
@@ -118,7 +120,6 @@ class AccountHistoryPaginationTests(unittest.TestCase):
         self.assertTrue(result["pagination_complete"])
         self.assertFalse(result["coverage_complete"])
         self.assertIn("cutoff_read_error", result["cutoff"])
-
 
 
     def test_discovers_and_queries_each_visible_subaccount(self):

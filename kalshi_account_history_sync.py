@@ -233,9 +233,9 @@ def collect_authenticated_history(private_get):
             for item in result["items"]:
                 record = dict(item["record"])
                 record["collector_subaccount_number"] = subaccount
-                if key == "market_positions":
+                if key in {"market_positions", "settlements"}:
                     record.setdefault("subaccount", subaccount)
-                    item["identity_key"] = _identity("positions", record)
+                    item["identity_key"] = _identity(key, record)
                 item["record"] = record
                 item["subaccount_number"] = subaccount
             surfaces[name] = result

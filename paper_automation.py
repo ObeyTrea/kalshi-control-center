@@ -39,12 +39,16 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
     settlement = _timestamp(prediction.get("close_time_utc"))
     if generated is None or settlement is None or generated >= settlement:
         return {"status": "PAPER_SKIPPED_NON_PRE_SETTLEMENT_TIMESTAMP", "real_order_sent": False}
+    feature_asof = _timestamp(prediction.get("feature_asof_utc"))
     quote_observed = _timestamp(prediction.get("quote_observed_at_utc"))
     snapshot_observed = _timestamp(prediction.get("quote_snapshot_observed_at_utc"))
-    if (quote_observed is None or snapshot_observed is None
-            or quote_observed > generated or snapshot_observed > generated
+    if (feature_asof is None or quote_observed is None or snapshot_observed is None
+            or feature_asof > quote_observed or quote_observed > generated
+            or feature_asof > snapshot_observed or snapshot_observed > generated
             or quote_observed >= settlement or snapshot_observed >= settlement):
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE_TIMESTAMP", "real_order_sent": False}
+    if prediction.get("quote_snapshot_source") != "KALSHI_PUBLIC_ORDERBOOK":
+        return {"status": "PAPER_SKIPPED_UNTRUSTED_QUOTE_SOURCE", "real_order_sent": False}
     side = prediction.get("candidate_side")
     if side not in ("yes", "no") or prediction.get("status") != "PREDICTION_AVAILABLE":
         return {"status": "PAPER_SKIPPED_NO_CANDIDATE", "real_order_sent": False}

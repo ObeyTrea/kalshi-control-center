@@ -20,7 +20,6 @@ DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "").strip()
 class NeonPaperFillIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = "integration-" + uuid.uuid4().hex
         with psycopg.connect(DATABASE_URL) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS public.paper_trade_ledger (
@@ -47,16 +46,12 @@ class NeonPaperFillIntegrationTests(unittest.TestCase):
                     candidate_side TEXT
                 )
             """)
-        cls.lifecycle = PaperFillLifecycle(
-            database_url=DATABASE_URL, source_store=cls.source,
-            max_quote_age_seconds=15)
 
     def setUp(self):
-        with psycopg.connect(DATABASE_URL) as db:
-            db.execute("DELETE FROM public.btc_paper_orders WHERE source_store=%s",
-                       (self.source,))
-            db.execute("DELETE FROM public.paper_trade_ledger WHERE source_store=%s",
-                       (self.source,))
+        self.source = "integration-" + uuid.uuid4().hex
+        self.lifecycle = PaperFillLifecycle(
+            database_url=DATABASE_URL, source_store=self.source,
+            max_quote_age_seconds=15)
         self.ticker = "INTEGRATION-" + uuid.uuid4().hex[:20]
         self.order = self.lifecycle.create_order(
             self.ticker, "yes", 3, created_at=1000, expires_at=1100,

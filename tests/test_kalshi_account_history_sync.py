@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from kalshi_account_history_sync import collect_authenticated_history
@@ -25,7 +26,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
             else:
                 raise AssertionError(path)
             return {key: [row], "cursor": ""}
-        result = collect_authenticated_history(get)
+        with patch.dict("os.environ", {"KALSHI_ACCOUNT_SUBACCOUNT": "0"}):
+            result = collect_authenticated_history(get)
         self.assertEqual(set(result["records"]), {"orders", "fills", "positions"})
         self.assertEqual(len(result["records"]["orders"]), 1)
         self.assertEqual(len(result["records"]["fills"]), 1)

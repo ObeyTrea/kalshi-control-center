@@ -1,8 +1,11 @@
 import unittest
+import os
+import uuid
+from datetime import datetime, timezone
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from kalshi_account_history_sync import collect_authenticated_history
+from kalshi_account_history_sync import collect_authenticated_history, NeonAccountHistoryStore
 
 
 class AccountHistoryPaginationTests(unittest.TestCase):
@@ -98,6 +101,69 @@ class AccountHistoryPaginationTests(unittest.TestCase):
         self.assertTrue(result["pagination_complete"])
         self.assertFalse(result["coverage_complete"])
         self.assertIn("cutoff_read_error", result["cutoff"])
+
+
+class NeonAccountHistoryPersistenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.database_url = os.environ.get("TEST_DATABASE_URL")
+        if not cls.database_url:
+            raise unittest.SkipTest("TEST_DATABASE_URL is not configured")
+        try:
+            import psycopg
+        except ImportError:
+            raise unittest.SkipTest("psycopg is not installed")
+        cls.psycopg = psycopg
+        with psycopg.connect(cls.database_url) as conn:
+            conn.execute("""CREATE TABLE IF NOT EXISTS orders (
+                client_order_id TEXT, exchange_order_id TEXT, ticker TEXT,
+                side TEXT, action TEXT, count INTEGER, limit_price_cents INTEGER,
+                status TEXT, filled_count INTEGER, remaining_count INTEGER,
+                reservation_id UUID, raw_response JSONB,
+                created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ)""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS fills (
+                fill_id TEXT, exchange_order_id TEXT, client_order_id TEXT,
+                ticker TEXT, side TEXT, action TEXT, count INTEGER,
+                price_cents INTEGER, fee_cents INTEGER, filled_at TIMESTAMPTZ,
+                raw_response JSONB, created_at TIMESTAMPTZ)""")
+
+    def test_persists_append_only_records_and_reports_ledger_gaps(self):
+        store = NeonAccountHistoryStore(self.database_url)
+        sync_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        item = {
+            "identity_key": "order-actual-1",
+            "record": {"order_id": "order-actual-1", "ticker": "KXBTC15M-TEST", "count": 1},
+            "source_endpoints": ["/portfolio/orders", "/historical/orders"],
+            "first_page": 1, "last_page": 1,
+            "first_fetched_at_utc": now, "last_fetched_at_utc": now,
+        }
+        snapshot = {
+            "sync_id": sync_id, "started_at_utc": now, "completed_at_utc": now,
+            "coverage_complete": False, "pagination_complete": True,
+            "account_scope": "subaccount:0", "subaccount": 0,
+            "scope_note": "test scope", "cutoff": {"orders_updated_ts": now},
+            "surfaces": {"orders_live": {"items": [], "pages_read": 1}},
+            "records": {"orders": [item], "fills": [], "positions": []},
+        }
+        result = store.persist_and_reconcile(snapshot)
+        self.assertEqual(result["saved"]["orders"], 1)
+        self.assertTrue(result["pagination_complete"])
+        self.assertFalse(result["coverage_complete"])
+        self.assertEqual(result["reconciliation"]["status"], "UNMATCHED_RECORDS")
+        self.assertEqual(result["reconciliation"]["account_orders_not_in_ledger"], ["order-actual-1"])
+        with self.psycopg.connect(self.database_url) as conn:
+            row = conn.execute(
+                "SELECT identity_key, provenance_json->>'account_scope' FROM kalshi_account_history_records WHERE sync_id=%s",
+                (uuid.UUID(sync_id),),
+            ).fetchone()
+        self.assertEqual(row, ("order-actual-1", "subaccount:0"))
+        with self.assertRaises(self.psycopg.Error):
+            with self.psycopg.connect(self.database_url) as conn:
+                conn.execute(
+                    "UPDATE kalshi_account_history_records SET identity_key='changed' WHERE sync_id=%s",
+                    (uuid.UUID(sync_id),),
+                )
 
 
 if __name__ == "__main__":

@@ -7,10 +7,10 @@ from datetime import datetime
 
 from paper_engine import MAX_TRADE_COST_CENTS, PaperEngine
 from neon_paper_fill_lifecycle import ExecutableQuote, PaperFillLifecycle
+from btc_prediction import signal_strength_score
 
-EDGE_THRESHOLDS = (0.05, 0.055, 0.06, 0.07)
-MIN_EDGE_THRESHOLD = min(EDGE_THRESHOLDS)
-EDGE_EPSILON = 1e-12
+MIN_SIGNAL_STRENGTH_SCORE = 1
+MAX_SIGNAL_STRENGTH_SCORE = 999
 SLIPPAGE_CENTS_PER_CONTRACT = 1
 FEE_RATE = 0.07
 
@@ -60,9 +60,13 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
     if not math.isfinite(edge) or not math.isfinite(ask) or not ticker:
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
     directional_edge = edge if side == "yes" else -edge
-    if directional_edge + EDGE_EPSILON < MIN_EDGE_THRESHOLD:
-        return {"status": "PAPER_SKIPPED_EDGE_BELOW_THRESHOLD",
-                "minimum_edge_threshold": MIN_EDGE_THRESHOLD, "real_order_sent": False}
+    score = prediction.get("signal_strength_score")
+    if (isinstance(score, bool) or not isinstance(score, int)
+            or not MIN_SIGNAL_STRENGTH_SCORE <= score <= MAX_SIGNAL_STRENGTH_SCORE
+            or directional_edge <= 0
+            or score != signal_strength_score(edge)):
+        return {"status": "PAPER_SKIPPED_INVALID_SIGNAL_SCORE_OR_DIRECTION",
+                "signal_strength_score": score, "real_order_sent": False}
     if not 0.01 <= ask <= 0.99:
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
     price_cents = math.ceil(ask * 100.0 - 1e-12)
@@ -110,11 +114,10 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
             "prediction_generated_at_utc": prediction.get("generated_at_utc"),
             "model_edge": edge,
             "directional_model_edge": directional_edge,
-            "signal_strength_score": max(1, min(999, int(round(abs(edge)*999)))) if edge else 0,
+            "signal_strength_score": score,
             "signal_strength_scale": "1-999 ranking score; not a percentage or calibrated confidence",
-            "qualifying_edge_tiers": [threshold for threshold in EDGE_THRESHOLDS
-                                      if directional_edge + EDGE_EPSILON >= threshold],
-            "minimum_edge_threshold": MIN_EDGE_THRESHOLD,
+            "paper_entry_signal_strength_min": MIN_SIGNAL_STRENGTH_SCORE,
+            "paper_entry_signal_strength_max": MAX_SIGNAL_STRENGTH_SCORE,
             "fee_rate": FEE_RATE,
             "quote_snapshot_source": quote.source,
             "quote_snapshot_observed_at_utc": snapshot_observed.isoformat(),

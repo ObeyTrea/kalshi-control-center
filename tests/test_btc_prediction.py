@@ -39,6 +39,16 @@ class PredictionMathTests(unittest.TestCase):
         self.assertTrue(quotes["executable"])
         self.assertAlmostEqual(quotes["yes_ask"], 0.97)
         self.assertAlmostEqual(quotes["no_ask"], 0.04)
+        self.assertEqual(quotes["yes_ask_depth"], 100)
+        self.assertEqual(quotes["no_ask_depth"], 100)
+
+    def test_best_ask_depth_comes_from_opposite_side_best_bid(self):
+        quotes = executable_orderbook_quotes({
+            "yes_dollars": [["0.9500", "3.75"], ["0.9400", "99"]],
+            "no_dollars": [["0.0400", "2.00"], ["0.0300", "90"]],
+        })
+        self.assertEqual(quotes["yes_ask_depth"], 2)
+        self.assertEqual(quotes["no_ask_depth"], 3)
 
     def test_crossed_orderbook_fails_closed(self):
         with self.assertRaises(PredictionDataError):

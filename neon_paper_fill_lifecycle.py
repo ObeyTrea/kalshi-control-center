@@ -69,6 +69,7 @@ class PaperFillLifecycle:
 
     def ensure_schema(self):
         with self._db() as db:
+            db.execute("SELECT pg_advisory_xact_lock(hashtext('btc-paper-schema-v1'))")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS public.btc_paper_orders (
                     order_id UUID PRIMARY KEY,
@@ -328,7 +329,7 @@ class PaperFillLifecycle:
         timestamp=datetime.fromtimestamp(int(time.time() if settled_at is None else settled_at),timezone.utc)
         with self._db() as db:
             rows=db.execute("""SELECT order_id,status FROM public.btc_paper_orders
-                WHERE source_store=%s AND ticker=%s AND status IN ('FILLED','EXPIRED')""",
+                WHERE source_store=%s AND ticker=%s AND filled_qty>0 AND status IN ('FILLED','EXPIRED','REJECTED')""",
                 (self.source_store,ticker)).fetchall()
             for oid,status in rows:
                 db.execute("""UPDATE public.btc_paper_orders SET status='SETTLED',

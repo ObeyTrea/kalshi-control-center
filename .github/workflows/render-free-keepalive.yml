@@ -1,4 +1,4 @@
-name: Keep Render Free Service Awake
+name: Keep Render Free Service Awake and Verify BTC Collection
 
 on:
   schedule:
@@ -13,9 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  keepalive:
+  keepalive-and-freshness:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - name: Wake and verify the existing Render web service
         shell: bash
@@ -25,10 +25,25 @@ jobs:
             code="$(curl --silent --show-error --output /tmp/healthz.json --write-out '%{http_code}' --max-time 15 "$url" || true)"
             if [ "$code" = "200" ] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/healthz.json; then
               echo "Existing Render service is awake and healthy."
-              exit 0
+              break
             fi
             echo "Health check attempt $attempt returned HTTP $code; retrying."
+            if [ "$attempt" = "6" ]; then
+              echo "Render service did not return a healthy response after retries." >&2
+              exit 1
+            fi
             sleep 5
           done
-          echo "Render service did not return a healthy response after retries." >&2
-          exit 1
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify Neon-backed collection is fresh
+        env:
+          BOT_BASE_URL: https://kalshi-demo-monitor.onrender.com
+          BOT_APP_USERNAME: ${{ secrets.BOT_APP_USERNAME }}
+          BOT_APP_PASSWORD: ${{ secrets.BOT_APP_PASSWORD }}
+        run: python scripts/check_btc_collection_health.py

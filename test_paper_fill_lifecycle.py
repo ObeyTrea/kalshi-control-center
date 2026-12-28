@@ -50,7 +50,7 @@ class PaperFillLifecycleTests(unittest.TestCase):
         self.assertEqual(result["status"],"REJECTED")
 
     def test_quote_after_signal_or_settlement_rejected(self):
-        order = self.engine.create_order("BTC-15M","yes",1,created_at=100,expires_at=180)
+        order = self.engine.create_order("BTC-15M","yes",1,created_at=100,expires_at=300)
         late=self.quote(captured_at=201,settlement_at=200)
         self.assertEqual(self.engine.process_quote(order["order_id"],late,202)["status"],"REJECTED")
 

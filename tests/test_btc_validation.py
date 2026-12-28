@@ -94,6 +94,7 @@ class BtcValidationTests(unittest.TestCase):
             "no_ask": 0.46,
             "model_yes_probability": 0.60,
             "market_midpoint_probability": 0.545,
+            "candidate_side": "yes",
             "signal_strength_score": 55,
         }
         result = evaluate_observations([row])
@@ -119,6 +120,7 @@ class BtcValidationTests(unittest.TestCase):
             "no_ask": 0.46,
             "model_yes_probability": 0.60,
             "market_midpoint_probability": 0.545,
+            "candidate_side": "yes",
         }
         result = evaluate_observations([row])
         self.assertEqual(result["qualifying_holdout_trades"], 0)
@@ -166,6 +168,7 @@ class BtcValidationTests(unittest.TestCase):
             "no_ask": 0.46,
             "model_yes_probability": 0.60,
             "market_midpoint_probability": 0.545,
+            "candidate_side": "yes",
         }
         result = evaluate_observations([base])
         self.assertEqual(result["qualifying_holdout_trades"], 0)

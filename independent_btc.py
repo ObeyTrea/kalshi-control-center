@@ -108,12 +108,33 @@ def candidate_side(bias):
     return None
 
 
-def _get_json(url, timeout=12):
+def _get_json(url, timeout=12, max_attempts=4):
+    """Fetch JSON with bounded backoff for transient upstream throttling/outages."""
     req = urllib.request.Request(url, headers={
         "Accept": "application/json", "User-Agent": USER_AGENT
     })
-    with urllib.request.urlopen(req, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+    retryable_statuses = {429, 500, 502, 503, 504}
+    for attempt in range(max_attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code not in retryable_statuses or attempt + 1 >= max_attempts:
+                raise
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            try:
+                delay = float(retry_after) if retry_after is not None else 0.0
+            except (TypeError, ValueError):
+                delay = 0.0
+            # Respect a numeric Retry-After but cap waits; otherwise use bounded
+            # exponential backoff. Do not spin or flood a rate-limited provider.
+            delay = min(20.0, max(delay, 2.0 ** (attempt + 1)))
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError):
+            if attempt + 1 >= max_attempts:
+                raise
+            time.sleep(min(8.0, 2.0 ** (attempt + 1)))
+    raise RuntimeError("Public BTC data request exhausted retry attempts.")
 
 
 def run_independent_prediction():

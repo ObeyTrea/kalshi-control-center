@@ -215,7 +215,7 @@ def collect_authenticated_history(private_get):
         visible_numbers = [requested]
 
     surfaces = {}
-    merged = {"orders": {}, "fills": {}, "positions": {}}
+    merged = {"orders": {}, "fills": {}, "positions": {}, "settlements": {}}
     endpoint_specs = (
         ("orders_live", "/portfolio/orders", "orders", {}),
         ("orders_historical", "/historical/orders", "orders", {}),
@@ -223,6 +223,7 @@ def collect_authenticated_history(private_get):
         ("fills_historical", "/historical/fills", "fills", {}),
         ("positions_live", "/portfolio/positions", "market_positions", {"settlement_status": "all"}),
         ("positions_historical", "/historical/positions", "market_positions", {}),
+        ("settlements_live", "/portfolio/settlements", "settlements", {}),
     )
     for subaccount in visible_numbers:
         scope = {"subaccount": subaccount}
@@ -321,12 +322,17 @@ class NeonAccountHistoryStore:
             )""",
             """CREATE TABLE IF NOT EXISTS kalshi_account_history_records (
                 sync_id UUID NOT NULL REFERENCES kalshi_account_history_sync_runs(sync_id),
-                record_type TEXT NOT NULL CHECK (record_type IN ('orders','fills','positions')),
+                record_type TEXT NOT NULL CHECK (record_type IN ('orders','fills','positions','settlements')),
                 identity_key TEXT NOT NULL, raw_record_json JSONB NOT NULL,
                 source_endpoints JSONB NOT NULL, provenance_json JSONB NOT NULL,
                 fetched_at_utc TIMESTAMPTZ NOT NULL,
                 PRIMARY KEY (sync_id, record_type, identity_key)
             )""",
+            """ALTER TABLE kalshi_account_history_records
+                DROP CONSTRAINT IF EXISTS kalshi_account_history_records_record_type_check""",
+            """ALTER TABLE kalshi_account_history_records
+                ADD CONSTRAINT kalshi_account_history_records_record_type_check
+                CHECK (record_type IN ('orders','fills','positions','settlements'))""",
             """CREATE INDEX IF NOT EXISTS kalshi_account_history_records_identity_idx
                 ON kalshi_account_history_records(record_type, identity_key)""",
             """CREATE OR REPLACE FUNCTION reject_kalshi_account_history_mutation()

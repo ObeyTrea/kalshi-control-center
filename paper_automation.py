@@ -48,9 +48,12 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
     try:
         edge = float(prediction.get("model_minus_market"))
         ask = float(prediction.get("yes_ask" if side == "yes" else "no_ask"))
+        depth = prediction.get("yes_ask_depth" if side == "yes" else "no_ask_depth")
         ticker = prediction["market_ticker"]
     except (TypeError, ValueError, KeyError):
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
+    if type(depth) is not int or depth < 0:
+        return {"status": "PAPER_SKIPPED_MISSING_EXECUTABLE_DEPTH", "real_order_sent": False}
     if not math.isfinite(edge) or not math.isfinite(ask) or not ticker:
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
     directional_edge = edge if side == "yes" else -edge
@@ -66,6 +69,10 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
 
     price_cents = math.ceil(ask * 100.0 - 1e-12)
     quantity = 1
+    if depth < quantity:
+        return {"status": "PAPER_SKIPPED_INSUFFICIENT_EXECUTABLE_DEPTH",
+                "available_depth": depth, "requested_quantity": quantity,
+                "real_order_sent": False}
     fee_cents = _fee_cents(price_cents, quantity)
     slippage_cents = SLIPPAGE_CENTS_PER_CONTRACT * quantity
     all_in = price_cents * quantity + fee_cents + slippage_cents
@@ -98,6 +105,9 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
         "qualifying_edge_tiers": qualifying_edge_tiers,
         "minimum_edge_threshold": MIN_EDGE_THRESHOLD,
         "fee_rate": FEE_RATE,
+        "quote_snapshot_source": prediction.get("quote_snapshot_source", "KALSHI_PUBLIC_ORDERBOOK"),
+        "quote_snapshot_observed_at_utc": prediction.get("quote_snapshot_observed_at_utc", prediction.get("quote_observed_at_utc")),
+        "executable_depth_contracts": depth,
         "real_order_sent": False,
     })
     return result

@@ -75,7 +75,7 @@ class BtcValidationTests(unittest.TestCase):
         self.assertIn("feature_asof_utc <= generated_at_utc", selection_query)
         self.assertIn("ORDER BY market_ticker, generated_at_utc DESC", selection_query)
 
-    def test_validation_uses_five_percent_edge_and_overlapping_tiers_once(self):
+    def test_validation_uses_signal_score_range_one_through_999(self):
         row = {
             "market_ticker": "KXBTC15M-VALIDATION",
             "time": "2026-12-26T10:15:00+00:00",
@@ -94,12 +94,12 @@ class BtcValidationTests(unittest.TestCase):
             "no_ask": 0.46,
             "model_yes_probability": 0.60,
             "market_midpoint_probability": 0.545,
+            "signal_strength_score": 55,
         }
         result = evaluate_observations([row])
         self.assertEqual(result["qualifying_holdout_trades"], 1)
-        self.assertEqual(result["edge_thresholds"], [0.05, 0.055, 0.06, 0.07])
-        self.assertEqual(result["qualifying_edge_tier_trade_counts"], {
-            "5.0%": 1, "5.5%": 1, "6.0%": 0, "7.0%": 0,
+        self.assertEqual(result["paper_entry_signal_strength_range"], {
+            "minimum": 1, "maximum": 999,
         })
         self.assertEqual(result["max_all_in_cost_cents_per_contract"], 100000)
         self.assertFalse(result["execution_allowed"])

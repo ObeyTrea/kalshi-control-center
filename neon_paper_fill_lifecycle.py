@@ -206,8 +206,8 @@ class PaperFillLifecycle:
             if quote.ticker != ticker:
                 return reject("quote ticker does not match paper order")
             captured = datetime.fromtimestamp(quote.captured_at, timezone.utc) if type(quote.captured_at) is int else None
-            if captured is None or captured < created:
-                return reject("quote timestamp is missing or predates the paper signal")
+            if captured is None or captured > created:
+                return reject("quote timestamp is missing or follows the paper signal")
             settlement = datetime.fromtimestamp(quote.settlement_at, timezone.utc)
             if captured >= settlement or now >= settlement:
                 return reject("quote is not strictly pre-settlement")

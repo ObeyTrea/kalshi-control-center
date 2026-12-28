@@ -65,12 +65,12 @@ class PredictionMathTests(unittest.TestCase):
         self.assertEqual(signal_strength_score(1.0), 999)
         self.assertEqual(signal_strength_score(None), 0)
 
-    def test_candidate_side_requires_minimum_edge(self):
+    def test_candidate_side_uses_any_nonzero_signal_score(self):
         from btc_prediction import candidate_side_from_edge
-        self.assertEqual(candidate_side_from_edge(0.03), "yes")
-        self.assertEqual(candidate_side_from_edge(-0.03), "no")
-        self.assertIsNone(candidate_side_from_edge(0.0299))
-        self.assertIsNone(candidate_side_from_edge(-0.0299))
+        self.assertEqual(candidate_side_from_edge(0.001), "yes")
+        self.assertEqual(candidate_side_from_edge(-0.001), "no")
+        self.assertIsNone(candidate_side_from_edge(0))
+        self.assertIsNone(candidate_side_from_edge(None))
 
     def test_market_time_requires_value_and_parses_utc(self):
         with self.assertRaises(PredictionDataError):

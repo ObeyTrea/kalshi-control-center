@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from paper_engine import PaperEngine, PaperOrder
 import paper_automation
+from btc_prediction import signal_strength_score
 
 
 class FakeLifecycle:
@@ -58,12 +59,15 @@ class PaperAutomationTests(unittest.TestCase):
             "yes_ask_depth": 5,
             "no_ask_depth": 5,
             "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
+            "feature_asof_utc": "2026-12-26T09:59:58+00:00",
             "quote_snapshot_observed_at_utc": "2026-12-26T09:59:59+00:00",
             "quote_observed_at_utc": "2026-12-26T09:59:59+00:00",
             "generated_at_utc": "2026-12-26T10:00:00+00:00",
             "close_time_utc": "2026-12-26T10:05:00+00:00",
         }
         row.update(overrides)
+        if "signal_strength_score" not in overrides:
+            row["signal_strength_score"] = signal_strength_score(row.get("model_minus_market"))
         return row
 
     def test_strong_edge_creates_one_fee_aware_paper_trade(self):
@@ -73,27 +77,32 @@ class PaperAutomationTests(unittest.TestCase):
         self.assertFalse(result["real_order_sent"])
         self.assertEqual(self.engine.status()["paper_trades"], 1)
 
-    def test_edge_tiers_overlap_and_create_only_one_paper_trade_per_market(self):
-        cases = ((0.052, [0.05]), (0.058, [0.05, 0.055]),
-                 (0.064, [0.05, 0.055, 0.06]),
-                 (0.07, [0.05, 0.055, 0.06, 0.07]))
-        for index, (edge, expected_tiers) in enumerate(cases, start=1):
-            ticker = f"KXBTC15M-TEST-{index}"
+    def test_signal_score_one_through_999_is_the_paper_entry_gate(self):
+        cases = ((0.001, 1), (0.01, 10), (0.058, 58), (1.0, 999))
+        for index, (edge, score) in enumerate(cases, start=1):
+            ticker = "KXBTC15M-TEST-%d" % index
             result = paper_automation.paper_trade_qualifying_prediction(
                 self.prediction(market_ticker=ticker, model_minus_market=edge), self.engine)
             self.assertEqual(result["status"], "PAPER_FILLED")
-            self.assertEqual(result["qualifying_edge_tiers"], expected_tiers)
-            self.assertEqual(result["signal_strength_score"], round(abs(edge) * 999))
+            self.assertEqual(result["signal_strength_score"], score)
+            self.assertEqual(result["paper_entry_signal_strength_min"], 1)
+            self.assertEqual(result["paper_entry_signal_strength_max"], 999)
             self.assertEqual(self.engine.status()["paper_trades"], index)
             self.engine.settle(ticker, "yes")
 
-    def test_no_side_uses_absolute_directional_edge_for_tiers(self):
+    def test_no_side_uses_absolute_signal_score_and_direction(self):
         result = paper_automation.paper_trade_qualifying_prediction(
-            self.prediction(candidate_side="no", model_minus_market=-0.058), self.engine)
+            self.prediction(candidate_side="no", model_minus_market=-0.001), self.engine)
         self.assertEqual(result["status"], "PAPER_FILLED")
-        self.assertEqual(result["qualifying_edge_tiers"], [0.05, 0.055])
-        self.assertEqual(result["signal_strength_score"], 58)
+        self.assertEqual(result["signal_strength_score"], 1)
         self.assertIn("not a percentage", result["signal_strength_scale"])
+
+    def test_invalid_or_zero_signal_score_does_not_create_a_trade(self):
+        for score in (0, 1000, None, True):
+            result = paper_automation.paper_trade_qualifying_prediction(
+                self.prediction(signal_strength_score=score), self.engine)
+            self.assertEqual(result["status"], "PAPER_SKIPPED_INVALID_SIGNAL_SCORE_OR_DIRECTION")
+            self.assertEqual(self.engine.status()["paper_trades"], 0)
 
     def test_missing_executable_depth_never_records_a_fill(self):
         result = paper_automation.paper_trade_qualifying_prediction(
@@ -105,12 +114,6 @@ class PaperAutomationTests(unittest.TestCase):
         result = paper_automation.paper_trade_qualifying_prediction(
             self.prediction(yes_ask_depth=0), self.engine)
         self.assertEqual(result["status"], "PAPER_SKIPPED_INSUFFICIENT_EXECUTABLE_DEPTH")
-        self.assertEqual(self.engine.status()["paper_trades"], 0)
-
-    def test_weak_edge_does_not_create_a_trade(self):
-        result = paper_automation.paper_trade_qualifying_prediction(
-            self.prediction(model_minus_market=0.04), self.engine)
-        self.assertEqual(result["status"], "PAPER_SKIPPED_EDGE_BELOW_THRESHOLD")
         self.assertEqual(self.engine.status()["paper_trades"], 0)
 
     def test_higher_quote_is_accepted_under_new_one_thousand_dollar_cap(self):
@@ -128,6 +131,17 @@ class PaperAutomationTests(unittest.TestCase):
             self.assertEqual(result["status"], "PAPER_SKIPPED_INVALID_QUOTE_TIMESTAMP")
             self.assertEqual(self.engine.status()["paper_trades"], 0)
 
+    def test_untrusted_orderbook_source_never_qualifies(self):
+        result = paper_automation.paper_trade_qualifying_prediction(
+            self.prediction(quote_snapshot_source="SYNTHETIC"), self.engine)
+        self.assertEqual(result["status"], "PAPER_SKIPPED_UNTRUSTED_QUOTE_SOURCE")
+        self.assertEqual(self.engine.status()["paper_trades"], 0)
+
+    def test_feature_timestamp_must_precede_quotes(self):
+        result = paper_automation.paper_trade_qualifying_prediction(
+            self.prediction(feature_asof_utc="2026-12-26T10:00:00+00:00"), self.engine)
+        self.assertEqual(result["status"], "PAPER_SKIPPED_INVALID_QUOTE_TIMESTAMP")
+        self.assertEqual(self.engine.status()["paper_trades"], 0)
     def test_prediction_at_or_after_settlement_is_never_qualified(self):
         for timestamp in ("2026-12-26T10:05:00+00:00",
                           "2026-12-26T10:06:00+00:00", None):

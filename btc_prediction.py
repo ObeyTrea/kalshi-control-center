@@ -111,12 +111,13 @@ def signal_strength_score(edge):
 
 
 def candidate_side_from_edge(edge):
-    """Return the established >=3 percentage-point paper research candidate."""
-    if edge >= 0.03:
-        return "yes"
-    if edge <= -0.03:
-        return "no"
-    return None
+    """Return a directional paper candidate for any nonzero 1-999 score."""
+    if edge is None:
+        return None
+    value = float(edge)
+    if not math.isfinite(value) or value == 0:
+        return None
+    return "yes" if value > 0 else "no"
 
 def _get_current_market(now=None):
     now = time.time() if now is None else now
@@ -233,9 +234,9 @@ def run_prediction(brti_client=None):
         "no_ask_depth": quotes["no_ask_depth"],
         "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
         "quote_snapshot_observed_at_utc": quote_observed_at_utc,
-        "market_midpoint_probability": round(midpoint, 4) if midpoint is not None else None,
-        "model_yes_probability": round(fair, 4),
-        "model_minus_market": round(edge, 4) if edge is not None else None,
+        "market_midpoint_probability": midpoint if midpoint is not None else None,
+        "model_yes_probability": fair,
+        "model_minus_market": edge,
         "signal_strength_score": signal_strength_score(edge),
         "signal_strength_scale": "1-999; absolute probability gap scaled linearly; not a percentage or calibrated confidence",
         "direction": direction,

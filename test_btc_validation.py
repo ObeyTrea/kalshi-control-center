@@ -1,5 +1,6 @@
 import unittest
 
+from btc_prediction import signal_strength_score
 from btc_validation import evaluate_observations, _fee_cents
 
 
@@ -11,6 +12,10 @@ def sample_row(index, *, outcome="yes", probability=0.90,
         "generated_at_utc": f"2026-01-{(index % 28) + 1:02d}T00:10:00+00:00",
         "feature_asof_utc": f"2026-01-{(index % 28) + 1:02d}T00:09:58+00:00",
         "quote_observed_at_utc": f"2026-01-{(index % 28) + 1:02d}T00:09:59+00:00",
+        "quote_snapshot_observed_at_utc": f"2026-01-{(index % 28) + 1:02d}T00:09:59+00:00",
+        "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
+        "yes_ask_depth": 100,
+        "no_ask_depth": 100,
         "settlement_time_utc": f"2026-01-{(index % 28) + 1:02d}T00:15:00+00:00",
         "settlement_outcome": outcome,
         "settlement_source": source,
@@ -19,6 +24,7 @@ def sample_row(index, *, outcome="yes", probability=0.90,
         "no_ask": no_ask,
         "model_yes_probability": probability,
         "market_midpoint_probability": 0.50,
+        "signal_strength_score": signal_strength_score(probability - 0.50),
     }
 
 
@@ -33,8 +39,8 @@ class BTCObservationValidationTests(unittest.TestCase):
         self.assertEqual(result["status"], "NOT_VALIDATED")
         self.assertFalse(result["execution_allowed"])
 
-    def test_no_trade_when_net_edge_does_not_clear_threshold(self):
-        rows = [sample_row(i, probability=0.51) for i in range(10)]
+    def test_no_trade_when_signal_score_is_zero(self):
+        rows = [sample_row(i, probability=0.50) for i in range(10)]
         result = evaluate_observations(rows)
         self.assertEqual(result["qualifying_holdout_trades"], 0)
         self.assertIsNone(result["fee_and_slippage_adjusted_pnl_cents"])
@@ -53,6 +59,15 @@ class BTCObservationValidationTests(unittest.TestCase):
                 sample_row(2, probability=0.51)]
         result = evaluate_observations(rows)
         self.assertEqual(result["holdout_markets"], 1)
+        # The remaining CF-BRTI/official row has an explicit score and valid
+        # executable snapshot, so the 1-999 rule correctly counts one trade.
+        self.assertEqual(result["qualifying_holdout_trades"], 1)
+
+    def test_missing_persisted_signal_score_does_not_qualify(self):
+        rows = [sample_row(i) for i in range(10)]
+        for row in rows:
+            row.pop("signal_strength_score")
+        result = evaluate_observations(rows)
         self.assertEqual(result["qualifying_holdout_trades"], 0)
 
 

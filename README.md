@@ -108,3 +108,8 @@ Render settings: Python, build command `pip install -r requirements.txt`, start 
 ## Test scope
 
 GitHub Actions compiles the application, paper engine, isolated order module, and all test modules, then runs unittest discovery. Network order tests must use mocks unless explicitly run against a dedicated Kalshi Demo account.
+
+
+## BTC 15-minute paper-entry rule
+
+The current paper-entry gate uses the explicit integer `signal_strength_score` from 1 through 999 (inclusive). This is a ranking score, not a percentage, probability, confidence measure, or expected return. The former 5%-7% edge tiers are retired. A candidate must have a nonzero directional model/market gap whose sign matches the selected YES/NO side, a causal Kalshi public orderbook snapshot, at least one contract of selected-side executable ask depth, and pass the existing timestamp, duplicate-market, fee/slippage, and daily-risk checks. Paper all-in cost is $0.01-$1,000 per trade; the $1,000 cap is not a target. Paper execution remains separate from Production and never submits exchange orders.

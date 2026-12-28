@@ -234,6 +234,7 @@ def collect_authenticated_history(private_get):
                 record["collector_subaccount_number"] = subaccount
                 if key == "market_positions":
                     record.setdefault("subaccount", subaccount)
+                    item["identity_key"] = _identity("positions", record)
                 item["record"] = record
                 item["subaccount_number"] = subaccount
             surfaces[name] = result
@@ -356,6 +357,9 @@ class NeonAccountHistoryStore:
             name: {key: value for key, value in result.items() if key != "items"}
             for name, result in snapshot["surfaces"].items()
         }
+        surface_summary["_subaccount_inventory"] = snapshot.get("subaccount_inventory", [])
+        surface_summary["_subaccount_numbers_queried"] = snapshot.get("subaccount_numbers_queried", [])
+        surface_summary["_inventory_scope"] = snapshot.get("inventory_scope")
         reconciliation = self._compare_existing_ledger(records)
         with self._connect() as conn:
             conn.execute(

@@ -24,6 +24,8 @@ def sample_row(index, *, outcome="yes", probability=0.90,
         "no_ask": no_ask,
         "model_yes_probability": probability,
         "market_midpoint_probability": 0.50,
+        "candidate_side": ("yes" if probability > 0.50 else
+                           "no" if probability < 0.50 else None),
         "signal_strength_score": signal_strength_score(probability - 0.50),
     }
 
@@ -38,6 +40,23 @@ class BTCObservationValidationTests(unittest.TestCase):
         self.assertEqual(_fee_cents(0.50), 2)
         self.assertEqual(result["status"], "NOT_VALIDATED")
         self.assertFalse(result["execution_allowed"])
+
+    def test_missing_or_mismatched_recorded_candidate_side_is_not_promoted(self):
+        missing = [sample_row(i) for i in range(10)]
+        for row in missing:
+            row.pop("candidate_side")
+        result = evaluate_observations(missing)
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+
+        mismatched = [sample_row(i) for i in range(10)]
+        for row in mismatched:
+            row["candidate_side"] = "no"
+        result = evaluate_observations(mismatched)
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+
+    def test_fee_uses_rounded_executable_cent_price(self):
+        # 17.1¢ rounds up to 18¢; calculate the fee on 18¢, like paper fills.
+        self.assertEqual(_fee_cents(0.171), 2)
 
     def test_no_trade_when_signal_score_is_zero(self):
         rows = [sample_row(i, probability=0.50) for i in range(10)]

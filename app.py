@@ -9,7 +9,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 from decimal import Decimal, InvalidOperation
-from paper_engine import PaperEngine, PaperOrder
+from paper_engine import PaperEngine
 from btc_prediction import run_prediction, PredictionDataError
 from independent_btc import run_independent_prediction, IndependentSignalError
 from btc_reference_benchmark import build_reference_benchmark, record_reference_snapshot, ReferenceBenchmarkError
@@ -845,13 +845,11 @@ refresh();setInterval(refresh,60000);
                 )
                 return self.json_response(201, {"environment": "demo", "real_money": False, "order": result})
             if self.path == "/api/paper/place":
-                result = PAPER.place(PaperOrder(
-                    ticker=data.get("ticker"),
-                    side=data.get("side"),
-                    price_cents=data.get("price_cents"),
-                    quantity=data.get("quantity", 1)
-                ))
-                return self.json_response(201, result)
+                return self.json_response(409, {
+                    "error": "Manual paper entries are disabled. A paper fill must be created from a timestamped, ticker-matched Kalshi executable ask/depth snapshot.",
+                    "execution_allowed": False,
+                    "real_order_sent": False,
+                })
             if self.path == "/api/paper/settle":
                 result = PAPER.settle(data.get("ticker"), data.get("outcome"))
                 return self.json_response(200, result)

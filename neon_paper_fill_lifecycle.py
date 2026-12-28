@@ -11,6 +11,7 @@ import json
 import os
 import time
 import uuid
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -23,6 +24,8 @@ ACTIVE = ("SIGNAL", "PENDING", "PARTIALLY_FILLED")
 TERMINAL = ("FILLED", "REJECTED", "EXPIRED", "SETTLED")
 MAX_ORDER_COST_CENTS = 100_000
 MAX_DAILY_LOSS_CENTS = 10_000
+_SCHEMA_READY = set()
+_SCHEMA_LOCK = threading.Lock()
 
 
 def _database_url():
@@ -55,7 +58,11 @@ class PaperFillLifecycle:
             "PAPER_SOURCE_ID", "kalshi-demo-monitor")
         self.max_quote_age_seconds = int(max_quote_age_seconds)
         self._connect = connect or psycopg.connect
-        self.ensure_schema()
+        cache_key = (self.database_url, id(self._connect))
+        with _SCHEMA_LOCK:
+            if cache_key not in _SCHEMA_READY:
+                self.ensure_schema()
+                _SCHEMA_READY.add(cache_key)
 
     def _db(self):
         return self._connect(self.database_url)
@@ -322,7 +329,12 @@ class PaperFillLifecycle:
                 WHERE o.source_store=%s""",(self.source_store,)).fetchone()
             settled=db.execute("""SELECT COUNT(*) FROM public.btc_paper_orders
                 WHERE source_store=%s AND status='SETTLED'""",(self.source_store,)).fetchone()[0]
+            signals=db.execute("""SELECT COUNT(*) FROM public.btc_paper_order_events e
+                JOIN public.btc_paper_orders o USING(order_id)
+                WHERE o.source_store=%s AND e.new_status='SIGNAL'""",
+                (self.source_store,)).fetchone()[0]
         counts={row[0]:row[1] for row in rows}
+        counts["SIGNAL"] = signals
         return {"orders_by_status":{s:counts.get(s,0) for s in STATUSES},
                 "fill_records":fills[0],"filled_contracts":fills[1],
                 "filled_all_in_cost_cents":fills[2],"settled_orders":settled,

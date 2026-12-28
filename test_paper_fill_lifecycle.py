@@ -63,6 +63,15 @@ class PaperFillLifecycleTests(unittest.TestCase):
         order=self.engine.create_order("BTC-15M","yes",1,created_at=100,expires_at=110)
         self.assertEqual(self.engine.expire(order["order_id"],110)["status"],"EXPIRED")
 
+    def test_replaying_same_quote_is_idempotent(self):
+        order=self.engine.create_order("BTC-15M","yes",3,created_at=100,expires_at=180)
+        quote=self.quote(yes_ask_depth=1)
+        first=self.engine.process_quote(order["order_id"],quote,evaluated_at=102)
+        second=self.engine.process_quote(order["order_id"],quote,evaluated_at=103)
+        self.assertEqual(first["fill_id"],second["fill_id"])
+        self.assertTrue(second["idempotent_replay"])
+        self.assertEqual(self.engine.status()["filled_contracts"],1)
+
     def test_winning_outcome_is_not_a_fill(self):
         order=self.engine.create_order("BTC-15M","yes",1,created_at=100,expires_at=180)
         self.assertEqual(self.engine.status()["filled_contracts"],0)

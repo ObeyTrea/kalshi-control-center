@@ -214,6 +214,8 @@ def collect_authenticated_history(private_get):
         "surfaces": surfaces,
         "records": merged,
         "coverage_complete": complete,
+        "account_scope": ("subaccount:" + subaccount_raw) if scope_explicit else "unspecified_api_key_scope",
+        "subaccount": int(subaccount_raw) if scope_explicit else None,
         "scope_note": scope_note,
         "coverage_note": (
             "Live and historical endpoints paginated to terminal cursors with an explicit subaccount scope."
@@ -305,7 +307,8 @@ class NeonAccountHistoryStore:
                              "last_fetched_at_utc": item["last_fetched_at_utc"],
                              "sync_id": snapshot["sync_id"],
                              "account_environment": "production",
-                             "account_scope": "all_subaccounts_visible_to_api_key",
+                             "account_scope": snapshot.get("account_scope", "unspecified_api_key_scope"),
+                             "subaccount": snapshot.get("subaccount"),
                          }),
                          item["last_fetched_at_utc"]),
                     )
@@ -359,8 +362,14 @@ class NeonAccountHistoryStore:
             }
             if not all(checks.values()):
                 order_mismatches.append({"exchange_order_id": order_id, "checks": checks})
+        has_unmatched = bool(order_missing or fill_missing or ledger_order_only or ledger_fill_only)
+        reconciliation_status = (
+            "MATCHED_WITH_DIFFERENCES" if order_mismatches
+            else "UNMATCHED_RECORDS" if has_unmatched
+            else "RECONCILED_BY_ID"
+        )
         return {
-            "status": "MATCHED_WITH_DIFFERENCES" if order_mismatches else "RECONCILED_BY_ID",
+            "status": reconciliation_status,
             "account_order_count": len(account_orders),
             "account_fill_count": len(account_fills),
             "account_position_count": len(records["positions"]),

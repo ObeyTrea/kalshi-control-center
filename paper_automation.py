@@ -40,6 +40,11 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
     if generated is None or settlement is None or generated >= settlement:
         return {"status": "PAPER_SKIPPED_NON_PRE_SETTLEMENT_TIMESTAMP", "real_order_sent": False}
     feature_asof = _timestamp(prediction.get("feature_asof_utc"))
+    if feature_asof is None:
+        feature_data = prediction.get("features")
+        feature_asof = _timestamp(
+            feature_data.get("feature_asof_utc") if isinstance(feature_data, dict) else None
+        )
     quote_observed = _timestamp(prediction.get("quote_observed_at_utc"))
     snapshot_observed = _timestamp(prediction.get("quote_snapshot_observed_at_utc"))
     if (feature_asof is None or quote_observed is None or snapshot_observed is None

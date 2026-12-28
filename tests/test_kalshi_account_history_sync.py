@@ -28,12 +28,15 @@ class AccountHistoryPaginationTests(unittest.TestCase):
             elif parsed.path.endswith("/positions"):
                 key = "market_positions"
                 row = {"ticker": "KXBTC15M-A", "position_fp": "1"}
+            elif parsed.path.endswith("/settlements"):
+                key = "settlements"
+                row = {"ticker": "KXBTC15M-A", "market_result": "yes"}
             else:
                 raise AssertionError(path)
             return {key: [row], "cursor": ""}
         with patch.dict("os.environ", {"KALSHI_ACCOUNT_SUBACCOUNT": "0"}):
             result = collect_authenticated_history(get)
-        self.assertEqual(set(result["records"]), {"orders", "fills", "positions"})
+        self.assertEqual(set(result["records"]), {"orders", "fills", "positions", "settlements"})
         self.assertEqual(len(result["records"]["orders"]), 1)
         self.assertEqual(len(result["records"]["fills"]), 1)
         self.assertEqual(len(result["records"]["positions"]), 1)
@@ -62,6 +65,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
                 return {"orders": [{"order_id": "same"}, {"order_id": "archived"}], "cursor": ""}
             if parsed.path.endswith("/fills"):
                 return {"fills": [], "cursor": ""}
+            if parsed.path.endswith("/settlements"):
+                return {"settlements": [], "cursor": ""}
             if parsed.path.endswith("/positions"):
                 return {"market_positions": [], "cursor": ""}
             raise AssertionError(path)
@@ -129,6 +134,8 @@ class AccountHistoryPaginationTests(unittest.TestCase):
                 return {"orders": [{"order_id": "order-" + params["subaccount"][0]}], "cursor": ""}
             if parsed.path.endswith("/fills"):
                 return {"fills": [{"fill_id": "fill-" + params["subaccount"][0]}], "cursor": ""}
+            if parsed.path.endswith("/settlements"):
+                return {"settlements": [{"ticker": "KXBTC15M-" + params["subaccount"][0], "market_result": "yes"}], "cursor": ""}
             if parsed.path.endswith("/positions"):
                 return {"market_positions": [{"ticker": "KXBTC15M-A", "position_fp": "0"}], "cursor": ""}
             raise AssertionError(path)
@@ -138,6 +145,7 @@ class AccountHistoryPaginationTests(unittest.TestCase):
         self.assertEqual(len(result["records"]["orders"]), 2)
         self.assertEqual(len(result["records"]["fills"]), 2)
         self.assertEqual(len(result["records"]["positions"]), 2)
+        self.assertEqual(len(result["records"]["settlements"]), 2)
         self.assertTrue(any("subaccount=0" in path for path in calls))
         self.assertTrue(any("subaccount=2" in path for path in calls))
         self.assertFalse(result["coverage_complete"])

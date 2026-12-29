@@ -1,33 +1,42 @@
-# BTC 15-minute model validation dataset
+# BTC 15-minute model validation
 
-The production-readiness flag must remain false until a real, point-in-time CF Benchmarks BRTI dataset passes the out-of-sample gates. Coinbase spot is not an acceptable settlement label or substitute.
+The validation dataset is the existing append-only Neon `btc_signal_observations` ledger. This workflow evaluates persisted, point-in-time CF-BRTI predictions against official settlement labels. It does not fetch Kalshi account records, submit orders, or authorize live execution.
 
-## Required CSV
+## Observation eligibility
 
-One row per unique KXBTC15M market. Features must be captured at a pre-set decision timestamp (e.g. a fixed 5-minute-to-close decision point); the official BRTI averages and settlement timestamp are joined only after settlement.
+A validation row must have:
+- `settlement_source = KALSHI_OFFICIAL` and a YES/NO official outcome.
+- `settlement_data_source = CF_BRTI`.
+- A timezone-aware causal timestamp chain: `feature_asof_utc <= quote_observed_at_utc <= generated_at_utc < settlement_time_utc`.
+- Valid YES and NO executable asks between $0.01 and $0.99.
+- For a qualifying simulated trade, a source-backed orderbook snapshot from `KALSHI_PUBLIC_ORDERBOOK`, observed no later than prediction generation and with at least one contract of ask depth on the selected side.
 
-Required columns:
+## Stable one-observation-per-market rule
 
-`market_ticker,data_source,feature_asof_utc,decision_time_utc,settlement_time_utc,brti_open_avg,brti_close_avg,yes_ask,no_ask,ret_1m,ret_3m,ret_5m,vol_5m,book_imbalance,seconds_left,spot_vs_open_bps`
+A market can have multiple immutable signal observations. Validation selects the **earliest eligible pre-settlement observation for each market**, ordered by `generated_at_utc ASC`. Later observations cannot replace that market's original validation decision. The selected unique markets are then ordered chronologically by settlement time; the first 70% are reserved as the chronological development/training segment and the final 30% are the holdout period. The validation routine evaluates already-persisted model probabilities; it does not fit a new model during this evaluation.
 
-- `data_source` must be `CF_BRTI`.
-- All timestamps must be timezone-aware ISO-8601.
-- `feature_asof_utc` must be at or before `decision_time_utc`; decision time must precede settlement.
-- `brti_open_avg` and `brti_close_avg` are the exact opening and closing reference averages used by the corresponding Kalshi contract. Tied averages are excluded.
-- `yes_ask` and `no_ask` are executable asks at the decision time, in dollars from 0.01 to 0.99.
-- Returns, volatility, order-book imbalance and spot-vs-open are calculated strictly from information available by feature_asof_utc.
-- Do not synthesize missing BRTI data or use future candles.
+This selection rule is intended to make holdout membership and qualifying-trade counts stable as additional later snapshots are appended. It must not be changed without versioning the validation protocol and reporting results under both protocols.
 
-## Run
+## Paper-entry simulation
 
-```bash
-python btc_model.py --input /path/to/cf_brti_kxbtc15m.csv
-```
+- Directional model edge eligibility is **1% through 999%, inclusive**, expressed in percentage points. This is separate from the persisted integer signal-strength score, which is provenance metadata (1–999), not the edge threshold.
+- The candidate side must be the side recorded at prediction time; validation never retroactively promotes a non-candidate.
+- The simulation uses one contract at the recorded ask, the 7% taker-fee formula rounded up to cents, and the configured one-cent slippage assumption.
+- The existing paper per-trade total-cost ceiling and daily paper loss limit remain unchanged.
 
-The model is a dependency-free L2 logistic regression. Scaling is fit only on the training segment. The split is chronological (default 70% train / 30% holdout). The report includes holdout accuracy, Brier score vs a constant-prevalence baseline, log loss, AUC, and a one-contract YES/NO simulation using the recorded asks, 7% general taker-fee formula rounded up to cents, and a 7-percentage-point net-edge threshold.
+## Strict out-of-sample gates
 
-## Strict validation gates
+The result is `PASS` only when all of the following are true:
+1. At least 500 chronological holdout markets.
+2. At least 100 unique qualifying holdout trades.
+3. Positive fee- and slippage-adjusted P&L.
+4. Model Brier score better than the market-midpoint baseline.
 
-A result is `PASS` only when the holdout contains at least 500 markets, at least 100 qualifying executable simulated trades, positive fee-inclusive net P&L, and Brier score better than the constant-prevalence baseline. Anything else is `NOT_VALIDATED`. Passing is a research gate, not a guarantee or authorization to trade. Repeat walk-forward validation over multiple market regimes and independently verify data licensing, contract settlement alignment, executable quotes, latency, and slippage before considering any deployment.
+Otherwise the result is `NOT_VALIDATED`. Passing these research gates would still not authorize live orders. Production account-record authentication and a complete YES/NO order, fill, cancellation, settlement, and restart lifecycle remain separate requirements.
 
-This script does not connect to Kalshi, submit orders, or enable live trading.
+## Operational safeguards
+
+- No synthetic or backfilled observations, predictions, fills, or settlements.
+- Preserve raw source history and timestamps.
+- Keep actual account records separate from paper trading.
+- Keep live trading disabled.

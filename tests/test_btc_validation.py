@@ -62,7 +62,7 @@ class BtcValidationTests(unittest.TestCase):
         self.assertEqual(status["qualifying_holdout_trades"], 0)
         self.assertFalse(status["execution_allowed"])
 
-    def test_validation_uses_latest_preclose_official_observation_per_market(self):
+    def test_validation_uses_earliest_preclose_official_observation_per_market(self):
         validation_status("postgresql://test", self.connector)
         selection_query = next(call[0] for call in self.connection.cur.calls
                                if "SELECT DISTINCT ON (market_ticker)" in call[0])
@@ -73,7 +73,7 @@ class BtcValidationTests(unittest.TestCase):
         self.assertIn("no_ask IS NOT NULL", selection_query)
         self.assertIn("quote_observed_at_utc", selection_query)
         self.assertIn("feature_asof_utc <= generated_at_utc", selection_query)
-        self.assertIn("ORDER BY market_ticker, generated_at_utc DESC", selection_query)
+        self.assertIn("ORDER BY market_ticker, generated_at_utc ASC", selection_query)
 
     def test_validation_uses_percentage_edge_and_separate_score_provenance(self):
         row = {

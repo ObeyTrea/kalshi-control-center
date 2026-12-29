@@ -41,6 +41,29 @@ class BTCObservationValidationTests(unittest.TestCase):
         self.assertEqual(result["status"], "NOT_VALIDATED")
         self.assertFalse(result["execution_allowed"])
 
+    def test_uses_earliest_snapshot_once_per_market(self):
+        rows = [sample_row(i) for i in range(10)]
+        baseline = evaluate_observations(rows)
+
+        later = sample_row(9, probability=0.99, yes_ask=0.80, no_ask=0.20)
+        later["generated_at_utc"] = "2026-01-10T00:12:00+00:00"
+        later["feature_asof_utc"] = "2026-01-10T00:11:58+00:00"
+        later["quote_observed_at_utc"] = "2026-01-10T00:11:59+00:00"
+        later["quote_snapshot_observed_at_utc"] = "2026-01-10T00:11:59+00:00"
+        rows.append(later)
+
+        result = evaluate_observations(rows)
+        self.assertEqual(result["holdout_markets"], baseline["holdout_markets"])
+        self.assertEqual(
+            result["qualifying_holdout_trades"],
+            baseline["qualifying_holdout_trades"],
+        )
+        self.assertEqual(result["model_brier_score"], baseline["model_brier_score"])
+        self.assertEqual(
+            result["validation_observation_selection_rule"],
+            "earliest eligible pre-settlement observation per market",
+        )
+
     def test_exact_one_percent_directional_edge_is_eligible(self):
         rows = [sample_row(i, probability=0.51) for i in range(10)]
         result = evaluate_observations(rows)

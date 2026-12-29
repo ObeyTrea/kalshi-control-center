@@ -22,13 +22,15 @@ This is the operating handoff for the existing `kalshi-control-center` applicati
 5. Require timezone-aware timestamps in causal order: feature-as-of <= quote-observed <= prediction-generated < market settlement. Prediction generation must also be strictly before settlement. Never use retrieval time as a substitute for an exchange quote timestamp.
 6. Directional model edge is model YES probability minus market midpoint for YES, and the inverse for NO. A 1–999 signal-strength score is only a linear ranking scale; it is not a percentage, confidence probability, or expected return.
 
-## Paper-entry signal-strength rule
+## Paper-entry percentage-edge rule
 
-- Use the persisted integer signal-strength score range 1–999 as the paper-entry criterion.
-- The score is a ranking scale, not a literal probability, confidence percentage, percent edge, or expected return.
+- Eligibility is based on the **directional model-minus-market edge expressed in percentage points**, not on the integer signal-strength ranking score.
+- Require the directional edge to be **1% through 999%, inclusive**. The lower and upper endpoints qualify; values below 1% or above 999% do not.
+- For YES, directional edge is `model_yes_probability - market_midpoint_probability`. For NO, it is the inverse. Convert the positive directional difference to percentage points by multiplying the decimal probability difference by 100.
+- Keep `signal_strength_score` as a separate 1–999 ranking/provenance field only. It is not a percentage, confidence probability, expected return, or entry threshold.
 - Require the recorded candidate side to agree with the model's directional edge, a causal timestamp chain, a trusted executable Kalshi orderbook quote, and sufficient ask depth.
-- One paper entry per qualifying market; never create multiple entries for overlapping score bands or duplicate an unsettled market.
-- Preserve the score that was actually recorded at prediction time. Never retroactively assign a score to historical observations that lack one.
+- One paper entry per qualifying market; never create multiple entries for overlapping bands or duplicate an unsettled market.
+- Preserve values actually recorded at prediction time. Never retroactively assign eligibility or scores to historical observations that lack the required source fields.
 
 ## Paper ledger and risk
 

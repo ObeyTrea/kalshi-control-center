@@ -6,15 +6,17 @@ import math
 import os
 from datetime import datetime
 
-from paper_automation import FEE_RATE
+from paper_automation import (
+    FEE_RATE,
+    MIN_EDGE_ELIGIBILITY_PERCENT,
+    MAX_EDGE_ELIGIBILITY_PERCENT,
+)
 from paper_engine import MAX_DAILY_LOSS_CENTS, MAX_TRADE_COST_CENTS
 from btc_prediction import signal_strength_score
 
 
 MIN_SIGNAL_STRENGTH_SCORE = 1
 MAX_SIGNAL_STRENGTH_SCORE = 999
-MIN_EDGE_ELIGIBILITY_PERCENT = 1.0
-MAX_EDGE_ELIGIBILITY_PERCENT = 999.0
 DEFAULT_SLIPPAGE_CENTS = 1
 MAX_ALL_IN_CENTS = MAX_TRADE_COST_CENTS
 PAPER_DAILY_LOSS_LIMIT_CENTS = MAX_DAILY_LOSS_CENTS

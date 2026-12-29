@@ -74,7 +74,7 @@ def main() -> int:
 
         cycle = post_collection_cycle(base_url, username, password)
         after = fetch_storage_status(base_url, username, password)
-        verified = evaluate_storage_status(after, max_age=timedelta(minutes=25))
+        verified = evaluate_storage_status(after, max_age=timedelta(minutes=12))
         print(json.dumps({
             "status": "RECOVERED" if cycle.get("status") == "COLLECTION_CYCLE_COMPLETED" else cycle.get("status"),
             "collector_status": cycle.get("status"),

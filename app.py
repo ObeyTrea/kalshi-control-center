@@ -403,6 +403,81 @@ def production_readiness_snapshot():
     }
 
 
+
+def manual_live_order_authorization_snapshot():
+    """Fail-closed manual-order gate without reading Kalshi account/order records.
+
+    Account authentication and complete YES/NO lifecycle evidence remain
+    explicit blockers until separately reviewed and approved. This function
+    intentionally performs no Kalshi network requests.
+    """
+    blockers = []
+    key_setup = production_key_status()
+    try:
+        ledger = durable_ledger_status()
+    except Exception as exc:
+        print("manual_live_readiness_ledger_error", type(exc).__name__)
+        ledger = {"connected": False, "configured": bool(os.environ.get("LIVE_RISK_DB"))}
+    try:
+        from btc_validation import validation_status
+        validation = validation_status()
+    except Exception as exc:
+        print("manual_live_readiness_validation_error", type(exc).__name__)
+        validation = {"status": "UNAVAILABLE", "validation_gates": {}}
+
+    gates = validation.get("validation_gates") or {}
+    required_validation_gates = (
+        "at_least_500_out_of_sample_markets",
+        "at_least_100_qualifying_holdout_trades",
+        "positive_fee_and_slippage_adjusted_pnl",
+        "model_brier_beats_market_midpoint_baseline",
+    )
+    checks = {
+        "production_environment": os.environ.get("KALSHI_ENV", "").strip().lower() == "production",
+        "production_key_format_valid": bool(key_setup.get("ready_to_test")),
+        # Do not call private_account_snapshot(): account records are outside
+        # this route's authorized scope.
+        "production_read_only_authentication": False,
+        "durable_postgres_ledger": bool(ledger.get("connected")),
+        "risk_caps_configured": (
+            os.environ.get("LIVE_MAX_TRADE_CENTS") == "50"
+            and os.environ.get("LIVE_DAILY_RISK_CAP_CENTS") == "200"
+        ),
+        "emergency_stop_released": os.environ.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() == "OFF",
+        "live_switch_enabled": os.environ.get("LIVE_TRADING_ENABLED") == "1",
+        "live_auto_switch_enabled": os.environ.get("LIVE_AUTO_TRADING_ENABLED") == "1",
+        # Never infer lifecycle completion from source code or mocked orders.
+        "complete_yes_no_order_lifecycle": False,
+        "strategy_validated_out_of_sample": (
+            validation.get("status") == "PASS"
+            and all(gates.get(key) is True for key in required_validation_gates)
+        ),
+    }
+    messages = {
+        "production_environment": "Production environment is not selected.",
+        "production_key_format_valid": "Production key format is not verified.",
+        "production_read_only_authentication": "Production read-only account authentication is not verified; account-record access is intentionally not performed by this route.",
+        "durable_postgres_ledger": "Durable PostgreSQL risk ledger is unavailable.",
+        "risk_caps_configured": "Exact $0.50 per-order and $2.00 daily risk caps are not configured.",
+        "emergency_stop_released": "Emergency stop remains active.",
+        "live_switch_enabled": "Live trading switch is disabled.",
+        "live_auto_switch_enabled": "Live automation switch is disabled.",
+        "complete_yes_no_order_lifecycle": "Complete YES/NO order, fill, cancellation, settlement, and restart lifecycle is not validated.",
+        "strategy_validated_out_of_sample": "BTC strategy has not passed every out-of-sample validation gate.",
+    }
+    required = tuple(checks)
+    blockers.extend(messages[key] for key in required if not checks[key])
+    return {
+        "execution_allowed": not blockers,
+        "ready_for_live_trading": not blockers,
+        "checks": checks,
+        "blockers": blockers,
+        "strategy_validation": validation,
+        "account_records_accessed": False,
+        "orders_submitted": False,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, content, kind="text/html; charset=utf-8"):
         body = content.encode("utf-8") if isinstance(content, str) else content
@@ -857,14 +932,23 @@ refresh();setInterval(refresh,60000);
                 return self.json_response(status, result)
             if self.path == "/api/live/orders":
                 outcome = str(data.get("outcome", "")).lower()
+                if outcome not in ("yes", "no"):
+                    return self.json_response(400, {"error": "Outcome must be yes or no."})
+                readiness = manual_live_order_authorization_snapshot()
+                if not readiness.get("execution_allowed", False):
+                    return self.json_response(423, {
+                        "error": "Live order submission is locked by the shared readiness gate.",
+                        "execution_allowed": False,
+                        "orders_submitted": False,
+                        "blockers": readiness.get("blockers", []),
+                    })
+                # The client is constructed only after every shared gate passes.
                 client = KalshiLiveOrderClient()
                 args = (data.get("ticker"), data.get("price_cents"), data.get("count", "1.00"))
                 if outcome == "yes":
                     result = client.place_yes_bid(*args, client_order_id=data.get("client_order_id"))
-                elif outcome == "no":
-                    result = client.place_no_bid(*args, client_order_id=data.get("client_order_id"))
                 else:
-                    return self.json_response(400, {"error": "Outcome must be yes or no."})
+                    result = client.place_no_bid(*args, client_order_id=data.get("client_order_id"))
                 return self.json_response(201, {"environment": "production", "order": result})
             if self.path == "/api/demo/auto-trade/run":
                 result = run_demo_prediction_order()

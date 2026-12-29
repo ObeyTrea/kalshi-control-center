@@ -6,8 +6,13 @@ import math
 import os
 from datetime import datetime
 
-from paper_automation import FEE_RATE
+from paper_automation import (
+    FEE_RATE,
+    MIN_EDGE_ELIGIBILITY_PERCENT,
+    MAX_EDGE_ELIGIBILITY_PERCENT,
+)
 from paper_engine import MAX_DAILY_LOSS_CENTS, MAX_TRADE_COST_CENTS
+from btc_prediction import signal_strength_score
 
 
 MIN_SIGNAL_STRENGTH_SCORE = 1
@@ -180,8 +185,8 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
         label = row["outcome"]
         brier_model.append((row["probability"] - label) ** 2)
         brier_market.append((row["midpoint"] - label) ** 2)
-        # Paper entry uses the recorded 1-999 signal-strength score.
-        # It is a ranking scale, not a percentage or calibrated probability.
+        # Paper entry uses the directional model edge in percentage points.
+        # The separately recorded integer score is provenance only.
         # Brier scoring remains independent of the entry rule.
         yes_edge = row["probability"] - row["midpoint"]
         no_edge = row["midpoint"] - row["probability"]
@@ -189,15 +194,20 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
         for side, ask, directional_edge in (("yes", row["yes_ask"], yes_edge),
                                              ("no", row["no_ask"], no_edge)):
             # Historical rows without a persisted score are not retroactively
-            # assigned one; only source-recorded 1-999 scores qualify.
+            # assigned one; keep the source-recorded score as provenance.
             score = row.get("signal_strength_score")
             # A historical non-candidate is not retroactively promoted just
             # because its stored probability gap would now point in a direction.
             if row.get("candidate_side") != side:
                 continue
+            edge_percent = directional_edge * 100.0
+            if (not math.isfinite(edge_percent)
+                    or not MIN_EDGE_ELIGIBILITY_PERCENT <= edge_percent <= MAX_EDGE_ELIGIBILITY_PERCENT
+                    or directional_edge <= 0):
+                continue
             if (isinstance(score, bool) or not isinstance(score, int)
                     or not MIN_SIGNAL_STRENGTH_SCORE <= score <= MAX_SIGNAL_STRENGTH_SCORE
-                    or directional_edge <= 0):
+                    or score != signal_strength_score(row["probability"] - row["midpoint"])):
                 continue
             if not _valid_executable_snapshot(row, side):
                 continue
@@ -238,9 +248,16 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
         "market_midpoint_baseline_brier_score": market_score,
         "assumed_slippage_cents_per_contract": slippage_cents,
         "max_all_in_cost_cents_per_contract": MAX_ALL_IN_CENTS,
-        "paper_entry_signal_strength_range": {
+        "paper_entry_edge_eligibility_percentage_range": {
+            "minimum": MIN_EDGE_ELIGIBILITY_PERCENT,
+            "maximum": MAX_EDGE_ELIGIBILITY_PERCENT,
+            "inclusive": True,
+            "unit": "directional percentage points",
+        },
+        "signal_strength_score_provenance_range": {
             "minimum": MIN_SIGNAL_STRENGTH_SCORE,
             "maximum": MAX_SIGNAL_STRENGTH_SCORE,
+            "is_entry_threshold": False,
         },
         "paper_daily_loss_limit_cents": PAPER_DAILY_LOSS_LIMIT_CENTS,
         "validation_gates": gates,

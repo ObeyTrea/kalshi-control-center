@@ -844,6 +844,17 @@ refresh();setInterval(refresh,60000);
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
         try:
             data = self.read_json()
+            if self.path == "/api/btc/collect":
+                # Authenticated, read-only-source collection recovery used by
+                # the existing GitHub Actions keepalive watchdog. The collector
+                # writes genuine research observations and paper lifecycle rows
+                # only; it never submits exchange orders.
+                from hourly_observation import collect_quarter_hour_cycle
+                result = collect_quarter_hour_cycle(force=False)
+                status = 200 if result.get("status") in (
+                    "COLLECTION_CYCLE_COMPLETED", "SKIPPED_RECENT_COLLECTION"
+                ) else 503
+                return self.json_response(status, result)
             if self.path == "/api/live/orders":
                 outcome = str(data.get("outcome", "")).lower()
                 client = KalshiLiveOrderClient()

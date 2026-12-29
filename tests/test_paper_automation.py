@@ -77,24 +77,32 @@ class PaperAutomationTests(unittest.TestCase):
         self.assertFalse(result["real_order_sent"])
         self.assertEqual(self.engine.status()["paper_trades"], 1)
 
-    def test_signal_score_one_through_999_is_the_paper_entry_gate(self):
-        cases = ((0.001, 1), (0.01, 10), (0.058, 58), (1.0, 999))
-        for index, (edge, score) in enumerate(cases, start=1):
+    def test_percentage_edge_not_signal_score_is_the_paper_entry_gate(self):
+        below = paper_automation.paper_trade_qualifying_prediction(
+            self.prediction(market_ticker="KXBTC15M-TEST-BELOW", model_minus_market=0.0099),
+            self.engine)
+        self.assertEqual(below["status"], "PAPER_SKIPPED_EDGE_OUTSIDE_1_TO_999_PERCENT")
+        self.assertEqual(self.engine.status()["paper_trades"], 0)
+
+        cases = ((0.01, 10, 1.0), (0.058, 58, 5.8), (1.0, 999, 100.0))
+        for index, (edge, score, edge_percent) in enumerate(cases, start=1):
             ticker = "KXBTC15M-TEST-%d" % index
             result = paper_automation.paper_trade_qualifying_prediction(
                 self.prediction(market_ticker=ticker, model_minus_market=edge), self.engine)
             self.assertEqual(result["status"], "PAPER_FILLED")
             self.assertEqual(result["signal_strength_score"], score)
-            self.assertEqual(result["paper_entry_signal_strength_min"], 1)
-            self.assertEqual(result["paper_entry_signal_strength_max"], 999)
+            self.assertAlmostEqual(result["edge_eligibility_percentage"], edge_percent)
+            self.assertEqual(result["paper_entry_min_edge_eligibility_percentage"], 1.0)
+            self.assertEqual(result["paper_entry_max_edge_eligibility_percentage"], 999.0)
             self.assertEqual(self.engine.status()["paper_trades"], index)
             self.engine.settle(ticker, "yes")
 
-    def test_no_side_uses_absolute_signal_score_and_direction(self):
+    def test_no_side_uses_directional_percentage_edge(self):
         result = paper_automation.paper_trade_qualifying_prediction(
-            self.prediction(candidate_side="no", model_minus_market=-0.001), self.engine)
+            self.prediction(candidate_side="no", model_minus_market=-0.01), self.engine)
         self.assertEqual(result["status"], "PAPER_FILLED")
-        self.assertEqual(result["signal_strength_score"], 1)
+        self.assertEqual(result["signal_strength_score"], 10)
+        self.assertEqual(result["edge_eligibility_percentage"], 1.0)
         self.assertIn("not a percentage", result["signal_strength_scale"])
 
     def test_invalid_or_zero_signal_score_does_not_create_a_trade(self):

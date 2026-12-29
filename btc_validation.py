@@ -18,6 +18,7 @@ from btc_prediction import signal_strength_score
 MIN_SIGNAL_STRENGTH_SCORE = 1
 MAX_SIGNAL_STRENGTH_SCORE = 999
 DEFAULT_SLIPPAGE_CENTS = 1
+VALIDATION_OBSERVATION_SELECTION_RULE = "earliest eligible pre-settlement observation per market"
 MAX_ALL_IN_CENTS = MAX_TRADE_COST_CENTS
 PAPER_DAILY_LOSS_LIMIT_CENTS = MAX_DAILY_LOSS_CENTS
 
@@ -174,6 +175,16 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
             "probability": probability, "midpoint": midpoint,
         })
 
+    # Select one immutable decision snapshot per market. Choosing the latest
+    # row allowed later snapshots to replace earlier decisions and made
+    # qualifying-trade counts drift while the holdout market count stayed fixed.
+    valid.sort(key=lambda item: (
+        str(item["ticker"] or ""), str(item["generated_at_utc"] or "")
+    ))
+    first_by_market = {}
+    for item in valid:
+        first_by_market.setdefault(item["ticker"], item)
+    valid = list(first_by_market.values())
     valid.sort(key=lambda item: (str(item["time"] or ""), str(item["ticker"] or "")))
     split = int(len(valid) * train_fraction)
     holdout = valid[split:]
@@ -239,6 +250,7 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
     passed = all(gates.values())
     return {
         "status": "PASS" if passed else "NOT_VALIDATED",
+        "validation_observation_selection_rule": VALIDATION_OBSERVATION_SELECTION_RULE,
         "holdout_markets": len(holdout),
         "qualifying_holdout_trades": count,
         "trade_win_rate": wins / count if count else None,
@@ -297,7 +309,7 @@ def validation_status(database_url=None, connect=None):
                   AND (prediction_json->>'quote_observed_at_utc')::timestamptz < settlement_time_utc
                   AND yes_ask IS NOT NULL
                   AND no_ask IS NOT NULL
-                ORDER BY market_ticker, generated_at_utc DESC
+                ORDER BY market_ticker, generated_at_utc ASC
             """)
             rows = cur.fetchall()
             cur.execute("SELECT COUNT(*) FROM btc_signal_observations")

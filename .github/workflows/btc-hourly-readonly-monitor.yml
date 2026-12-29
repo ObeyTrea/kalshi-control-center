@@ -4,12 +4,10 @@ on:
   push:
     branches: [main]
     paths:
-      - "btc_prediction.py"
-      - "requirements.txt"
+      - "scripts/collect_cf_brti_snapshot.py"
       - ".github/workflows/btc-hourly-readonly-monitor.yml"
   schedule:
-    # Run five minutes past the hour so the nearest 15-minute market is not
-    # sampled in its final minute when contract windows align on quarter-hours.
+    # Ask the existing Render service for a fresh CF-BRTI snapshot hourly.
     - cron: "5 * * * *"
   workflow_dispatch:
 
@@ -31,7 +29,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements.txt
-      - name: Generate read-only BTC prediction snapshot
-        run: python btc_prediction.py
+      - name: Collect CF-BRTI snapshot through Render and verify Neon persistence
+        env:
+          BOT_BASE_URL: https://kalshi-demo-monitor.onrender.com
+          BOT_APP_USERNAME: ${{ secrets.BOT_APP_USERNAME }}
+          BOT_APP_PASSWORD: ${{ secrets.BOT_APP_PASSWORD }}
+        run: python scripts/collect_cf_brti_snapshot.py

@@ -11,6 +11,29 @@ from btc_prediction import signal_strength_score
 
 MIN_SIGNAL_STRENGTH_SCORE = 1
 MAX_SIGNAL_STRENGTH_SCORE = 999
+MIN_EDGE_ELIGIBILITY_PERCENT = 1.0
+MAX_EDGE_ELIGIBILITY_PERCENT = 999.0
+
+
+def edge_eligibility_percentage(edge: float, side: str):
+    """Return the directional model-vs-midpoint edge in percentage points."""
+    try:
+        value = float(edge)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or side not in ("yes", "no"):
+        return None
+    directional = value if side == "yes" else -value
+    return directional * 100.0
+
+
+def edge_eligibility_passes(value) -> bool:
+    """Apply the user's inclusive 1%-999% directional-edge eligibility band."""
+    return (
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and MIN_EDGE_ELIGIBILITY_PERCENT <= float(value) <= MAX_EDGE_ELIGIBILITY_PERCENT
+    )
 SLIPPAGE_CENTS_PER_CONTRACT = 1
 FEE_RATE = 0.07
 
@@ -69,11 +92,21 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
     if not math.isfinite(edge) or not math.isfinite(ask) or not ticker:
         return {"status": "PAPER_SKIPPED_INVALID_QUOTE", "real_order_sent": False}
     directional_edge = edge if side == "yes" else -edge
+    edge_percent = edge_eligibility_percentage(edge, side)
+    if not edge_eligibility_passes(edge_percent):
+        return {
+            "status": "PAPER_SKIPPED_EDGE_OUTSIDE_1_TO_999_PERCENT",
+            "edge_eligibility_percentage": edge_percent,
+            "minimum_edge_eligibility_percentage": MIN_EDGE_ELIGIBILITY_PERCENT,
+            "maximum_edge_eligibility_percentage": MAX_EDGE_ELIGIBILITY_PERCENT,
+            "real_order_sent": False,
+        }
     score = prediction.get("signal_strength_score")
+    # Retain score consistency as provenance/integrity validation only. It is
+    # not the entry threshold; the independent percentage-edge gate above is.
     if (isinstance(score, bool) or not isinstance(score, int)
-            or not MIN_SIGNAL_STRENGTH_SCORE <= score <= MAX_SIGNAL_STRENGTH_SCORE
-            or directional_edge <= 0
-            or score != signal_strength_score(edge)):
+            or score != signal_strength_score(edge)
+            or directional_edge <= 0):
         return {"status": "PAPER_SKIPPED_INVALID_SIGNAL_SCORE_OR_DIRECTION",
                 "signal_strength_score": score, "real_order_sent": False}
     if not 0.01 <= ask <= 0.99:
@@ -123,6 +156,9 @@ def paper_trade_qualifying_prediction(prediction: dict, engine=None) -> dict:
             "prediction_generated_at_utc": prediction.get("generated_at_utc"),
             "model_edge": edge,
             "directional_model_edge": directional_edge,
+            "edge_eligibility_percentage": edge_percent,
+            "paper_entry_min_edge_eligibility_percentage": MIN_EDGE_ELIGIBILITY_PERCENT,
+            "paper_entry_max_edge_eligibility_percentage": MAX_EDGE_ELIGIBILITY_PERCENT,
             "signal_strength_score": score,
             "signal_strength_scale": "1-999 ranking score; not a percentage or calibrated confidence",
             "paper_entry_signal_strength_min": MIN_SIGNAL_STRENGTH_SCORE,

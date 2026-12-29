@@ -428,6 +428,7 @@ def manual_live_order_authorization_snapshot():
         "emergency_stop_released": os.environ.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() == "OFF",
         "live_switch_enabled": os.environ.get("LIVE_TRADING_ENABLED") == "1",
         "live_auto_switch_enabled": os.environ.get("LIVE_AUTO_TRADING_ENABLED") == "1",
+        "risk_acknowledged": os.environ.get("LIVE_RISK_ACK") == "I_ACCEPT_LIVE_RISK_LIMITS",
         # Never infer lifecycle completion from source code or mocked orders.
         "complete_yes_no_order_lifecycle": False,
         "strategy_validated_out_of_sample": (
@@ -444,6 +445,7 @@ def manual_live_order_authorization_snapshot():
         "emergency_stop_released": "Emergency stop remains active.",
         "live_switch_enabled": "Live trading switch is disabled.",
         "live_auto_switch_enabled": "Live automation switch is disabled.",
+        "risk_acknowledged": "Explicit live-risk acknowledgement is missing.",
         "complete_yes_no_order_lifecycle": "Complete YES/NO order, fill, cancellation, settlement, and restart lifecycle is not validated.",
         "strategy_validated_out_of_sample": "BTC strategy has not passed every out-of-sample validation gate.",
     }

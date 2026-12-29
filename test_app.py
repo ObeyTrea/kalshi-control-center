@@ -60,6 +60,56 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
         self.assertIn("risk_caps_configured", report["checks"])
         self.assertGreater(len(report["blockers"]), 0)
 
+
+    @patch("app.private_account_snapshot", side_effect=AssertionError("account records must not be accessed"))
+    @patch("app.production_key_status", return_value={"ready_to_test": True})
+    @patch("app.durable_ledger_status", return_value={"connected": True, "configured": True})
+    @patch("btc_validation.validation_status", return_value={
+        "status": "PASS",
+        "validation_gates": {
+            "at_least_500_out_of_sample_markets": True,
+            "at_least_100_qualifying_holdout_trades": True,
+            "positive_fee_and_slippage_adjusted_pnl": True,
+            "model_brier_beats_market_midpoint_baseline": True,
+        },
+    })
+    @patch.dict("os.environ", {
+        "KALSHI_ENV": "production",
+        "LIVE_MAX_TRADE_CENTS": "50",
+        "LIVE_DAILY_RISK_CAP_CENTS": "200",
+        "LIVE_EMERGENCY_STOP": "OFF",
+        "LIVE_TRADING_ENABLED": "1",
+        "LIVE_AUTO_TRADING_ENABLED": "1",
+        "LIVE_RISK_ACK": "I_ACCEPT_LIVE_RISK_LIMITS",
+    }, clear=True)
+    def test_manual_live_order_gate_stays_blocked_without_approved_lifecycle(self, *_mocks):
+        report = app.manual_live_order_authorization_snapshot()
+        self.assertFalse(report["execution_allowed"])
+        self.assertFalse(report["checks"]["production_read_only_authentication"])
+        self.assertFalse(report["checks"]["complete_yes_no_order_lifecycle"])
+        self.assertFalse(report["account_records_accessed"])
+        self.assertTrue(any("lifecycle" in item.lower() for item in report["blockers"]))
+
+    @patch("app.KalshiLiveOrderClient")
+    @patch("app.manual_live_order_authorization_snapshot", return_value={
+        "execution_allowed": False,
+        "blockers": ["lifecycle gate is not validated"],
+    })
+    def test_manual_live_order_route_blocks_before_client_construction(self, _gate, client_class):
+        handler = app.Handler.__new__(app.Handler)
+        handler.path = "/api/live/orders"
+        handler.authorized = Mock(return_value=True)
+        handler.rate_ok = Mock(return_value=True)
+        handler.read_json = Mock(return_value={
+            "outcome": "yes", "ticker": "KXBTC15M-TEST", "price_cents": 1,
+        })
+        handler.json_response = Mock()
+        handler.do_POST()
+        handler.json_response.assert_called_once()
+        self.assertEqual(handler.json_response.call_args.args[0], 423)
+        self.assertFalse(handler.json_response.call_args.args[1]["execution_allowed"])
+        client_class.assert_not_called()
+
     def test_no_order_submission_routes_or_real_order_calls(self):
         with open("app.py", encoding="utf-8") as source_file:
             handler_source = source_file.read().lower()

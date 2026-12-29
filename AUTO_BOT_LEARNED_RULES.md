@@ -10,7 +10,7 @@ This is the operating handoff for the existing `kalshi-control-center` applicati
 - Render service: `kalshi-demo-monitor` (Free plan), `https://kalshi-demo-monitor.onrender.com`.
 - Validation database: existing Neon project `orange-cake-15947165`, database `kalshi_ledger`.
 - Latest deployed main commit at this handoff: `88aeaac11b370f1b0251553639fe2f40bc69a493`.
-- The Render in-process collector is scheduled at UTC minutes 10, 25, 40, and 55 (15-minute cadence). The existing GitHub Actions workflow `render-free-keepalive.yml` pings the existing Render service every five minutes and now invokes an authenticated, one-cycle recovery endpoint only when persisted signal/benchmark data is older than 12 minutes. Both paths share a lock and freshness guard to avoid duplicate collection. Recovery captures current source-backed data only; it never backfills missed slots. The separate GitHub Actions workflow named Independent BTC hourly monitor is hourly, not the primary 15-minute collector.
+- The Render in-process collector is scheduled at UTC minutes 10, 25, 40, and 55 (15-minute cadence). The existing GitHub Actions workflow `render-free-keepalive.yml` pings the existing Render service every five minutes and now invokes an authenticated, one-cycle recovery endpoint only when persisted signal/benchmark data is older than 14 minutes. Both paths share a lock and freshness guard to avoid duplicate collection. Recovery captures current source-backed data only; it never backfills missed slots. The separate GitHub Actions workflow named Independent BTC hourly monitor is hourly, not the primary 15-minute collector.
 - Keep using these existing resources. Do not create a replacement bot, service, database, or paid Render plan.
 
 ## Strategy and signal rules

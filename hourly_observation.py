@@ -297,7 +297,7 @@ def start_quarter_hour_observation_collector():
                                   "schedule_minutes_utc": QUARTER_HOUR_COLLECTION_MINUTES}), flush=True)
                 time.sleep(max(1.0, delay))
             first_cycle = False
-            cycle = collect_quarter_hour_cycle(force=True)
+            cycle = collect_quarter_hour_cycle(force=False)
             print("btc_quarter_hour_cycle", json.dumps(cycle, default=str), flush=True)
 
     print("btc_quarter_hour_observation_collector_starting", flush=True)

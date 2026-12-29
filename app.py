@@ -109,35 +109,17 @@ def private_account_snapshot():
         return {"configured": True, "authenticated": False, "setup": status, "message": "Read-only account check failed. Check the service logs for the error type; key contents are never logged."}
 
 def account_position_reconciliation_snapshot():
-    """Compare authenticated exchange positions with the separate paper book."""
-    account = private_account_snapshot()
-    if not account.get("authenticated"):
-        return {
-            "status": "ACCOUNT_NOT_AUTHENTICATED",
-            "configured": bool(account.get("configured")),
-            "authenticated": False,
-            "message": account.get("message", "Read-only account connection is unavailable."),
-            "orders_submitted": False,
-            "orders_cancelled": False,
-            "ledger_written": False,
-            "execution_allowed": False,
-        }
-    paper = PAPER.status()
-    summary = account.get("read_summary", {})
-    result = reconcile_position_books(
-        account.get("positions", []),
-        paper.get("history", []),
-        account_truncated=bool(summary.get("positions_truncated")),
-        paper_history_complete=int(paper.get("paper_trades", 0)) <= len(paper.get("history", [])),
-    )
+    """Return a blocked status without reading Kalshi account or order records."""
     return {
-        **result,
-        "configured": True,
-        "authenticated": True,
-        "account_positions_pages_read": summary.get("positions_pages_read"),
-        "paper_trade_rows_available": len(paper.get("history", [])),
-        "paper_trade_rows_total": paper.get("paper_trades", 0),
-        "message": "Read-only comparison complete. Exchange positions and paper trades remain separate books.",
+        "status": "ACCOUNT_RECORD_ACCESS_DISABLED",
+        "configured": False,
+        "authenticated": False,
+        "message": "Kalshi account and order record access is disabled for this project workflow.",
+        "orders_submitted": False,
+        "orders_cancelled": False,
+        "ledger_written": False,
+        "execution_allowed": False,
+        "account_records_accessed": False,
     }
 
 
@@ -325,7 +307,7 @@ def production_readiness_snapshot():
     blockers = []
     production_mode = os.environ.get("KALSHI_ENV", "").strip().lower() == "production"
     key_setup = production_key_status()
-    account = private_account_snapshot()
+    account = {"configured": False, "authenticated": False, "message": "Kalshi account-record access is disabled."}
     try:
         ledger = durable_ledger_status()
     except Exception as exc:
@@ -551,13 +533,11 @@ class Handler(BaseHTTPRequestHandler):
                     "error": "Durable risk ledger is unavailable; live trading remains disabled.",
                 })
         if self.path.startswith("/api/live/orders/"):
-            try:
-                order_id = urllib.parse.unquote(self.path.split("?", 1)[0].rsplit("/", 1)[-1])
-                result = KalshiLiveOrderClient().get_order(order_id)
-                return self.json_response(200, result)
-            except Exception as exc:
-                print("live_order_read_error", type(exc).__name__)
-                return self.json_response(502, {"error": "Live order status could not be retrieved; reconcile in Kalshi before retrying."})
+            return self.json_response(423, {
+                "error": "Kalshi order-record access is disabled for this project workflow.",
+                "execution_allowed": False,
+                "account_records_accessed": False,
+            })
         if self.path == "/api/live-readiness":
             try:
                 return self.json_response(200, production_readiness_snapshot())
@@ -986,16 +966,11 @@ refresh();setInterval(refresh,60000);
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
         live_prefix = "/api/live/orders/"
         if self.path.startswith(live_prefix):
-            try:
-                parsed = urllib.parse.urlsplit(self.path)
-                order_id = urllib.parse.unquote(parsed.path[len(live_prefix):])
-                query = urllib.parse.parse_qs(parsed.query)
-                ticker = (query.get("market_ticker") or [""])[0]
-                result = KalshiLiveOrderClient().cancel_order(order_id, ticker)
-                return self.json_response(200, {"environment": "production", **result})
-            except Exception as exc:
-                print("live_order_cancel_error", type(exc).__name__)
-                return self.json_response(502, {"error": "Live cancellation failed or is unconfirmed. Check the order in Kalshi and reconcile fills before retrying."})
+            return self.json_response(423, {
+                "error": "Kalshi order-record access and cancellation are disabled for this project workflow.",
+                "execution_allowed": False,
+                "account_records_accessed": False,
+            })
         prefix = "/api/demo/orders/"
         if not self.path.startswith(prefix):
             return self.json_response(404, {"error":"Not found"})
@@ -1059,9 +1034,6 @@ if __name__ == "__main__":
     from demo_lifecycle_probe import start_demo_lifecycle_probe
     start_demo_lifecycle_probe()
     start_demo_readonly_verifier()
-    start_production_readonly_verifier()
-    start_account_history_collector(kalshi_private_get)
-    start_production_reconciliation_worker()
     start_official_settlement_collector()
     start_quarter_hour_observation_collector()
     start_demo_reconciliation_worker()

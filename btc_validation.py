@@ -179,7 +179,8 @@ def evaluate_observations(rows, train_fraction=0.70, slippage_cents=DEFAULT_SLIP
     # row allowed later snapshots to replace earlier decisions and made
     # qualifying-trade counts drift while the holdout market count stayed fixed.
     valid.sort(key=lambda item: (
-        str(item["ticker"] or ""), str(item["generated_at_utc"] or "")
+        str(item["ticker"] or ""),
+        _parse_aware_timestamp(item["generated_at_utc"]),
     ))
     first_by_market = {}
     for item in valid:

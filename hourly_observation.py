@@ -185,7 +185,7 @@ def collect_hourly_observation(prediction_fn=None, record_fn=None):
 COLLECTION_LOCK = threading.Lock()
 
 
-def collect_quarter_hour_cycle(force=False, min_interval=timedelta(minutes=12)):
+def collect_quarter_hour_cycle(force=False, min_interval=timedelta(minutes=14)):
     """Run one genuine collector cycle, avoiding duplicate watchdog triggers.
 
     The authenticated watchdog may invoke this when the Free web service wakes

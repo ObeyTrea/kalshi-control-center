@@ -310,6 +310,11 @@ def validation_status(database_url=None, connect=None):
                   AND (prediction_json->>'quote_observed_at_utc')::timestamptz < settlement_time_utc
                   AND yes_ask IS NOT NULL
                   AND no_ask IS NOT NULL
+                  AND yes_ask BETWEEN 0.01 AND 0.99
+                  AND no_ask BETWEEN 0.01 AND 0.99
+                  AND prediction_json->>'settlement_data_source' = 'CF_BRTI'
+                  AND jsonb_typeof(prediction_json->'model_yes_probability') = 'number'
+                  AND (prediction_json->>'model_yes_probability')::numeric BETWEEN 0 AND 1
                 ORDER BY market_ticker, generated_at_utc ASC
             """)
             rows = cur.fetchall()

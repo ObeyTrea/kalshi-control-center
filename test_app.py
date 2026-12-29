@@ -62,6 +62,23 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
 
 
     @patch("app.private_account_snapshot", side_effect=AssertionError("account records must not be accessed"))
+    @patch("app.production_key_status", return_value={"ready_to_test": False})
+    @patch("app.durable_ledger_status", return_value={"connected": False, "configured": False})
+    @patch("btc_validation.validation_status", return_value={"status": "UNAVAILABLE", "validation_gates": {}})
+    def test_production_readiness_does_not_read_account_records(self, *_mocks):
+        report = app.production_readiness_snapshot()
+        self.assertFalse(report["checks"]["production_read_only_authentication"])
+        self.assertFalse(report["execution_allowed"])
+        self.assertIn("disabled", report["account_message"].lower())
+
+    @patch("app.private_account_snapshot", side_effect=AssertionError("account records must not be accessed"))
+    def test_account_reconciliation_is_disabled_without_exchange_reads(self, _account):
+        report = app.account_position_reconciliation_snapshot()
+        self.assertEqual(report["status"], "ACCOUNT_RECORD_ACCESS_DISABLED")
+        self.assertFalse(report["account_records_accessed"])
+        self.assertFalse(report["execution_allowed"])
+
+    @patch("app.private_account_snapshot", side_effect=AssertionError("account records must not be accessed"))
     @patch("app.production_key_status", return_value={"ready_to_test": True})
     @patch("app.durable_ledger_status", return_value={"connected": True, "configured": True})
     @patch("btc_validation.validation_status", return_value={

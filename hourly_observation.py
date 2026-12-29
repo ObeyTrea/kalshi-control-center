@@ -182,6 +182,66 @@ def collect_hourly_observation(prediction_fn=None, record_fn=None):
     }
 
 
+COLLECTION_LOCK = threading.Lock()
+
+
+def collect_quarter_hour_cycle(force=False, min_interval=timedelta(minutes=12)):
+    """Run one genuine collector cycle, avoiding duplicate watchdog triggers.
+
+    The authenticated watchdog may invoke this when the Free web service wakes
+    after an idle gap. It writes only fresh source-backed observations; it never
+    backfills missed slots or fabricates records.
+    """
+    if not COLLECTION_LOCK.acquire(timeout=60):
+        return {"status": "COLLECTION_BUSY", "execution_allowed": False,
+                "real_orders_sent": False}
+    try:
+        if not force:
+            health = storage_status()
+            if health.get("status") == "CONNECTED":
+                now = datetime.now(timezone.utc)
+                latest = [health.get("latest_signal_at_utc"),
+                          health.get("latest_benchmark_at_utc")]
+                ages = []
+                for value in latest:
+                    if not value:
+                        ages.append(None)
+                        continue
+                    try:
+                        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                        ages.append((now - stamp.astimezone(timezone.utc)).total_seconds())
+                    except (TypeError, ValueError):
+                        ages.append(None)
+                if all(age is not None and -120 <= age < min_interval.total_seconds()
+                       for age in ages):
+                    return {"status": "SKIPPED_RECENT_COLLECTION",
+                            "latest_signal_at_utc": health.get("latest_signal_at_utc"),
+                            "latest_benchmark_at_utc": health.get("latest_benchmark_at_utc"),
+                            "execution_allowed": False, "real_orders_sent": False}
+        benchmark = collect_reference_benchmark()
+        observation = collect_hourly_observation()
+        try:
+            from paper_automation import settle_official_paper_trades
+            settlement = settle_official_paper_trades()
+        except Exception as exc:
+            settlement = {"status": "PAPER_SETTLEMENT_ERROR",
+                          "error_type": type(exc).__name__, "real_order_sent": False}
+        health = storage_status()
+        result = {
+            "status": "COLLECTION_CYCLE_COMPLETED" if observation.get("observation_persisted") else "COLLECTION_CYCLE_INCOMPLETE",
+            "benchmark": benchmark,
+            "observation": observation,
+            "settlement": settlement,
+            "storage": health,
+            "execution_allowed": False,
+            "real_orders_sent": False,
+        }
+        print("btc_watchdog_collection_cycle", json.dumps(result, default=str), flush=True)
+        return result
+    finally:
+        COLLECTION_LOCK.release()
+
+
 QUARTER_HOUR_COLLECTION_MINUTES = (10, 25, 40, 55)
 
 
@@ -237,18 +297,8 @@ def start_quarter_hour_observation_collector():
                                   "schedule_minutes_utc": QUARTER_HOUR_COLLECTION_MINUTES}), flush=True)
                 time.sleep(max(1.0, delay))
             first_cycle = False
-            benchmark_result = collect_reference_benchmark()
-            print("btc_reference_benchmark", json.dumps(benchmark_result, default=str), flush=True)
-            result = collect_hourly_observation()
-            print("btc_quarter_hour_observation", json.dumps(result, default=str), flush=True)
-            try:
-                from paper_automation import settle_official_paper_trades
-                settlement_result = settle_official_paper_trades()
-                print("btc_paper_official_settlement", json.dumps(settlement_result, default=str), flush=True)
-            except Exception as exc:
-                print("btc_paper_official_settlement_error", type(exc).__name__, flush=True)
-            health = storage_status()
-            print("btc_storage_health", json.dumps(health, default=str), flush=True)
+            cycle = collect_quarter_hour_cycle(force=True)
+            print("btc_quarter_hour_cycle", json.dumps(cycle, default=str), flush=True)
 
     print("btc_quarter_hour_observation_collector_starting", flush=True)
     threading.Thread(target=worker, name="btc-quarter-hour-readonly-observer",

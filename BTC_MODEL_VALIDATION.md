@@ -13,7 +13,7 @@ A validation row must have:
 
 ## Stable one-observation-per-market rule
 
-A market can have multiple immutable signal observations. Validation selects the **earliest eligible pre-settlement observation for each market**, ordered by `generated_at_utc ASC`. Later observations cannot replace that market's original validation decision. The selected unique markets are then ordered chronologically by settlement time; the first 70% are the historical training period and the final 30% are the holdout period. The validation routine evaluates already-persisted model probabilities; it does not fit a new model during this evaluation.
+A market can have multiple immutable signal observations. Validation selects the **earliest eligible pre-settlement observation for each market**, ordered by `generated_at_utc ASC`. Later observations cannot replace that market's original validation decision. The selected unique markets are then ordered chronologically by settlement time; the first 70% are reserved as the chronological development/training segment and the final 30% are the holdout period. The validation routine evaluates already-persisted model probabilities; it does not fit a new model during this evaluation.
 
 This selection rule is intended to make holdout membership and qualifying-trade counts stable as additional later snapshots are appended. It must not be changed without versioning the validation protocol and reporting results under both protocols.
 

@@ -75,7 +75,7 @@ class BtcValidationTests(unittest.TestCase):
         self.assertIn("feature_asof_utc <= generated_at_utc", selection_query)
         self.assertIn("ORDER BY market_ticker, generated_at_utc DESC", selection_query)
 
-    def test_validation_uses_signal_score_range_one_through_999(self):
+    def test_validation_uses_percentage_edge_and_separate_score_provenance(self):
         row = {
             "market_ticker": "KXBTC15M-VALIDATION",
             "time": "2026-12-26T10:15:00+00:00",
@@ -99,8 +99,12 @@ class BtcValidationTests(unittest.TestCase):
         }
         result = evaluate_observations([row])
         self.assertEqual(result["qualifying_holdout_trades"], 1)
-        self.assertEqual(result["paper_entry_signal_strength_range"], {
-            "minimum": 1, "maximum": 999,
+        self.assertEqual(result["paper_entry_edge_eligibility_percentage_range"], {
+            "minimum": 1.0, "maximum": 999.0,
+            "inclusive": True, "unit": "directional percentage points",
+        })
+        self.assertEqual(result["signal_strength_score_provenance_range"], {
+            "minimum": 1, "maximum": 999, "is_entry_threshold": False,
         })
         self.assertEqual(result["max_all_in_cost_cents_per_contract"], 100000)
         self.assertFalse(result["execution_allowed"])

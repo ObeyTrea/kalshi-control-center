@@ -41,6 +41,24 @@ class BTCObservationValidationTests(unittest.TestCase):
         self.assertEqual(result["status"], "NOT_VALIDATED")
         self.assertFalse(result["execution_allowed"])
 
+    def test_exact_one_percent_directional_edge_is_eligible(self):
+        rows = [sample_row(i, probability=0.51) for i in range(10)]
+        result = evaluate_observations(rows)
+        self.assertEqual(result["qualifying_holdout_trades"], 3)
+        self.assertEqual(
+            result["paper_entry_edge_eligibility_percentage_range"],
+            {"minimum": 1.0, "maximum": 999.0,
+             "inclusive": True, "unit": "directional percentage points"},
+        )
+        self.assertFalse(
+            result["signal_strength_score_provenance_range"]["is_entry_threshold"]
+        )
+
+    def test_edge_below_one_percent_is_not_eligible(self):
+        rows = [sample_row(i, probability=0.5099) for i in range(10)]
+        result = evaluate_observations(rows)
+        self.assertEqual(result["qualifying_holdout_trades"], 0)
+
     def test_missing_or_mismatched_recorded_candidate_side_is_not_promoted(self):
         missing = [sample_row(i) for i in range(10)]
         for row in missing:

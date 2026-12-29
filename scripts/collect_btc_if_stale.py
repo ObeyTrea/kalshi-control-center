@@ -61,7 +61,7 @@ def main() -> int:
                 (now - parse_utc(raw)).total_seconds() if raw else None
             )
         if (before.get("status") == "CONNECTED"
-                and all(age is not None and -120 <= age < 12 * 60
+                and all(age is not None and -120 <= age < 14 * 60
                         for age in now_age)):
             print(json.dumps({
                 "status": "FRESH_NO_RECOVERY_NEEDED",
@@ -74,7 +74,7 @@ def main() -> int:
 
         cycle = post_collection_cycle(base_url, username, password)
         after = fetch_storage_status(base_url, username, password)
-        verified = evaluate_storage_status(after, max_age=timedelta(minutes=12))
+        verified = evaluate_storage_status(after, max_age=timedelta(minutes=14))
         print(json.dumps({
             "status": "RECOVERED" if cycle.get("status") == "COLLECTION_CYCLE_COMPLETED" else cycle.get("status"),
             "collector_status": cycle.get("status"),

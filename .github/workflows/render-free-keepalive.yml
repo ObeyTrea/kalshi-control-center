@@ -23,7 +23,7 @@ jobs:
           url="https://kalshi-demo-monitor.onrender.com/healthz"
           for attempt in $(seq 1 6); do
             code="$(curl --silent --show-error --output /tmp/healthz.json --write-out '%{http_code}' --max-time 15 "$url" || true)"
-            if [ "$code" = "200" ] && grep -Eq '"status'[[:space:]]*:[[:space:]]*"ok"' /tmp/healthz.json; then
+            if [ "$code" = "200" ] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/healthz.json; then
               echo "Existing Render service is awake and healthy."
               break
             fi

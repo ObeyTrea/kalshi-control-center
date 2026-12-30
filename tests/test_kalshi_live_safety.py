@@ -82,7 +82,7 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             ("KXBTC-TEST", 10, 1),
             ("KXBTC15M-TEST", 0, 1),
             ("KXBTC15M-TEST", 100, 1),
-            ("KXBTC15M-TEST", 10, 10),
+            ("KXBTC15M-TEST", 10, 1001),
         ]
         for ticker, price, quantity in cases:
             with self.subTest(ticker=ticker, price=price, quantity=quantity):

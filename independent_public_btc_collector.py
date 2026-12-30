@@ -149,6 +149,24 @@ def _persist_and_verify(run_id, scheduled_for, started_at, snapshot=None,
                     UNIQUE (benchmark_id, benchmark_version, generated_at_utc)
                 )
             """)
+            # Serialize the check and all writes under the same transaction lock.
+            # The earlier startup check is only an optimization; this is the
+            # authoritative guard against two instances racing on one slot.
+            cur.execute(
+                "SELECT EXISTS (SELECT 1 FROM btc_public_collection_runs "
+                "WHERE scheduled_for_utc = %s)",
+                (scheduled_for,),
+            )
+            if cur.fetchone()[0]:
+                return {
+                    "run_id": str(run_id),
+                    "status": "DUPLICATE_SLOT",
+                    "scheduled_for_utc": scheduled_for.isoformat(),
+                    "duplicate_slot": True,
+                    "database_write_verified": False,
+                    "execution_allowed": False,
+                    "real_orders_sent": False,
+                }
             if snapshot:
                 cur.execute("""
                     INSERT INTO btc_reference_benchmark_observations

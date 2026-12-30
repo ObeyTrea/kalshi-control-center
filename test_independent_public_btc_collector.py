@@ -25,3 +25,64 @@ def test_startup_does_not_catch_up_slot_older_than_ten_minutes():
 def test_startup_does_not_catch_up_when_no_recent_slot_exists():
     now = datetime(2026, 12, 30, 8, 35, 1, tzinfo=timezone.utc)
     assert startup_catchup_slot(now) is None
+
+
+class _FakeCursor:
+    def __init__(self):
+        self.queries = []
+        self._fetch = None
+
+    def execute(self, query, params=None):
+        self.queries.append((query, params))
+        if "SELECT EXISTS" in query:
+            self._fetch = (True,)
+
+    def fetchone(self):
+        return self._fetch
+
+
+class _FakeConnection:
+    def __init__(self):
+        self.cursor_instance = _FakeCursor()
+        self.committed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def cursor(self):
+        return self.cursor_instance
+
+    def commit(self):
+        self.committed = True
+
+
+def test_persistence_guard_skips_duplicate_slot_under_advisory_lock():
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from independent_public_btc_collector import _persist_and_verify
+
+    connection = _FakeConnection()
+
+    def connect(_url):
+        return connection
+
+    slot = datetime(2026, 12, 30, 8, 25, tzinfo=timezone.utc)
+    result = _persist_and_verify(
+        uuid4(),
+        slot,
+        datetime(2026, 12, 30, 8, 34, tzinfo=timezone.utc),
+        database_url="postgresql://test",
+        connect=connect,
+    )
+
+    assert result["status"] == "DUPLICATE_SLOT"
+    assert result["duplicate_slot"] is True
+    assert result["database_write_verified"] is False
+    queries = [query for query, _ in connection.cursor_instance.queries]
+    assert any("pg_advisory_xact_lock" in query for query in queries)
+    assert any("SELECT EXISTS" in query for query in queries)
+    assert not any(query.lstrip().startswith("INSERT") for query in queries)

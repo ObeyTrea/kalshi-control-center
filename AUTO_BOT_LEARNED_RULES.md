@@ -102,7 +102,7 @@ Every report should state: collection timestamp, market ticker, prediction times
 ## 2026-12-30 safety repair (supersedes earlier collector/recovery notes)
 
 - Live order all-in ceiling: $1,000 (100,000 cents), including estimated fees and slippage.
-- Daily risk budget: $100 (10,000 cents) of worst-case committed all-in exposure, reserved atomically against the UTC day. This is not measured realized P&L; account/fill/settlement reads remain prohibited.
+- Daily risk budget: $100 (10,000 cents) of worst-case committed all-in exposure, reserved atomically against the UTC day with a 15-minute carryover across UTC midnight for IOC BTC 15-minute exposure. This is not measured realized P&L; account/fill/settlement reads remain prohibited.
 - Any order above the remaining daily budget is rejected even when below the $1,000 per-order ceiling.
 - No permanent lifetime committed cap is applied. Unresolved reservations remain charged to their original UTC day and are never automatically released.
 - Render startup runs only the independent public BTC collector at UTC :10, :25, :40, :55. Kalshi account, market, order-book, order, fill, and settlement polling; Demo workflows; and automatic live-order scheduling are disabled.

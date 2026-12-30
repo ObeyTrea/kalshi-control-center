@@ -89,7 +89,8 @@ class DailyRiskLedger:
         day = time.strftime("%Y-%m-%d", time.gmtime())
         with self._connect() as db:
             row = db.execute(
-                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk WHERE day=?",
+                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk "
+                "WHERE day=? OR created_at >= (strftime('%s','now') - 900)",
                 (day,),
             ).fetchone()
         return int(row[0])
@@ -101,7 +102,8 @@ class DailyRiskLedger:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk WHERE day=?",
+                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk "
+                "WHERE day=? OR created_at >= (strftime('%s','now') - 900)",
                 (day,),
             ).fetchone()
             used_today = int(row[0])

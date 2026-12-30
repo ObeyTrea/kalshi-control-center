@@ -98,12 +98,13 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             ledger.reserve("order-2", "KXBTC15M-TEST", 101, 10000)
         self.assertEqual(ledger.committed_today(), 9900)
 
-    def test_daily_budget_allows_new_budget_after_utc_rollover(self):
+    def test_prior_day_reservation_is_carried_into_new_day_budget(self):
         ledger = DailyRiskLedger(self.db)
         with patch("kalshi_live.time.strftime", return_value="2026-12-30"):
             ledger.reserve("order-1", "KXBTC15M-TEST", 10000, 10000)
         with patch("kalshi_live.time.strftime", return_value="2026-12-31"):
-            ledger.reserve("order-2", "KXBTC15M-TEST", 10000, 10000)
+            with self.assertRaises(RiskLimitError):
+                ledger.reserve("order-2", "KXBTC15M-TEST", 1, 10000)
             self.assertEqual(ledger.committed_today(), 10000)
 
     def test_successful_order_is_signed_ioc_and_pre_reserved(self):

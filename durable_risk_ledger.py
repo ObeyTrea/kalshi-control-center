@@ -17,7 +17,8 @@ class PostgresDailyRiskLedger:
     """Atomic, conservative UTC-day all-in exposure reservation ledger backed by PostgreSQL.
 
     Reservations are never automatically released. Accepted, unknown, and unresolved
-    outcomes remain charged against the UTC-day budget; this measures worst-case
+    outcomes remain charged against the UTC-day budget, with a 15-minute carryover
+    across UTC midnight for IOC BTC 15-minute market exposure. This measures worst-case
     committed exposure, not realized P&L.
     """
 
@@ -128,6 +129,7 @@ class PostgresDailyRiskLedger:
                 SELECT COALESCE(SUM(reserved_cents), 0)
                 FROM kalshi_live_risk_reservations
                 WHERE risk_day = (now() AT TIME ZONE 'UTC')::date
+                   OR created_at >= now() - INTERVAL '15 minutes'
             """).fetchone()
         return int(row[0])
 
@@ -142,6 +144,7 @@ class PostgresDailyRiskLedger:
                 SELECT COALESCE(SUM(reserved_cents), 0)
                 FROM kalshi_live_risk_reservations
                 WHERE risk_day = (now() AT TIME ZONE 'UTC')::date
+                   OR created_at >= now() - INTERVAL '15 minutes'
             """).fetchone()
             used_today = int(row[0])
             if used_today + cents > daily_cap:

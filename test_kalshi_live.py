@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from decimal import Decimal
 
@@ -59,13 +60,19 @@ class LiveSafetyTests(unittest.TestCase):
         with self.assertRaises(RiskLimitError):
             ledger.reserve("b", "KXBTC15M-TEST2", 51, 10000)
 
-    def test_daily_budget_restarts_at_utc_day_boundary(self):
+    def test_prior_day_reservation_carries_over_for_15_minutes(self):
         from unittest.mock import patch
         ledger = DailyRiskLedger(self.db)
         with patch("kalshi_live.time.strftime", return_value="2026-12-30"):
             ledger.reserve("a", "KXBTC15M-TEST", 10000, 10000)
         with patch("kalshi_live.time.strftime", return_value="2026-12-31"):
-            ledger.reserve("b", "KXBTC15M-TEST2", 10000, 10000)
+            with self.assertRaises(RiskLimitError):
+                ledger.reserve("b", "KXBTC15M-TEST2", 1, 10000)
+            self.assertEqual(ledger.committed_today(), 10000)
+            with sqlite3.connect(self.db) as db:
+                db.execute("UPDATE live_risk SET created_at=? WHERE client_order_id='a'", (int(time.time()) - 901,))
+            self.assertEqual(ledger.committed_today(), 0)
+            ledger.reserve("c", "KXBTC15M-TEST3", 10000, 10000)
             self.assertEqual(ledger.committed_today(), 10000)
 
     def test_restricts_market_family(self):

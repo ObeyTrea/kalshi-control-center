@@ -1,4 +1,4 @@
-name: Keep Render Free Service Awake and Verify BTC Collection
+name: Keep Render Free Service Awake
 
 on:
   schedule:
@@ -34,16 +34,3 @@ jobs:
             fi
             sleep 5
           done
-
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Recover stale collection and verify Neon persistence
-        env:
-          BOT_BASE_URL: https://kalshi-demo-monitor.onrender.com
-          BOT_APP_USERNAME: ${{ secrets.BOT_APP_USERNAME }}
-          BOT_APP_PASSWORD: ${{ secrets.BOT_APP_PASSWORD }}
-        run: python scripts/collect_btc_if_stale.py

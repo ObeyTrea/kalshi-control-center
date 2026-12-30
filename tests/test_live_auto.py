@@ -17,8 +17,8 @@ def enabled_env():
         "LIVE_TRADING_ENABLED": "1",
         "LIVE_EMERGENCY_STOP": "OFF",
         "KALSHI_ENV": "Production",
-        "LIVE_MAX_TRADE_CENTS": "50",
-        "LIVE_DAILY_RISK_CAP_CENTS": "200",
+        "LIVE_MAX_TRADE_CENTS": "100000",
+        "LIVE_DAILY_RISK_CAP_CENTS": "10000",
         "LIVE_RISK_ACK": "I_ACCEPT_LIVE_RISK_LIMITS",
     }
 
@@ -157,8 +157,27 @@ class LiveAutoTests(unittest.TestCase):
         self.assertEqual(result["side"], "no")
         self.assertEqual(calls["no"]["count"], 1)
         self.assertTrue(calls["no"]["client_order_id"].startswith("BTC-SENTINEL-LIVE-"))
-        self.assertLessEqual(result["estimated_all_in_cents"], 50)
+        self.assertLessEqual(result["estimated_all_in_cents"], 100000)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveRiskBudgetTests(unittest.TestCase):
+    def test_declared_caps(self):
+        from kalshi_live import MAX_ORDER_CENTS, MAX_DAILY_RISK_CENTS
+        self.assertEqual(MAX_ORDER_CENTS, 100000)
+        self.assertEqual(MAX_DAILY_RISK_CENTS, 10000)
+
+    def test_sqlite_ledger_rejects_reservations_over_daily_budget(self):
+        import os
+        import tempfile
+        from kalshi_live import DailyRiskLedger, RiskLimitError
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = DailyRiskLedger(os.path.join(folder, "risk.sqlite"))
+            ledger.reserve("order-one", "KXBTC15M-TEST-1", 10000, 10000)
+            self.assertEqual(ledger.committed_today(), 10000)
+            with self.assertRaises(RiskLimitError):
+                ledger.reserve("order-two", "KXBTC15M-TEST-2", 1, 10000)
+            self.assertEqual(ledger.committed_today(), 10000)

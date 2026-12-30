@@ -337,22 +337,39 @@ class PaperFillLifecycle:
         results = []
         with self._db() as db:
             db.execute("SELECT pg_advisory_xact_lock(hashtext('btc-paper-lifecycle'))")
-            rows = db.execute("""SELECT order_id,status,local_trade_id,side,filled_qty
+            rows = db.execute("""SELECT order_id,status,local_trade_id,side,filled_qty,
+                    settled_outcome,settled_at
                 FROM public.btc_paper_orders
                 WHERE source_store=%s AND ticker=%s AND filled_qty>0
-                  AND status IN ('FILLED','PARTIALLY_FILLED','EXPIRED','REJECTED')
+                  AND status IN ('FILLED','PARTIALLY_FILLED','EXPIRED','REJECTED','SETTLED')
                 FOR UPDATE""", (self.source_store, ticker)).fetchall()
-            for order_id, status, local_id, side, filled_qty in rows:
-                ledger = db.execute("""SELECT quantity,cost_cents,settled
+            for order_id, status, local_id, side, filled_qty, prior_outcome, prior_settled_at in rows:
+                if status == "SETTLED" and prior_outcome not in (None, outcome):
+                    raise RuntimeError("Official settlement conflicts with the already-recorded paper order outcome")
+                ledger = db.execute("""SELECT quantity,cost_cents,settled,pnl_cents,settled_at
                     FROM public.paper_trade_ledger
                     WHERE source_store=%s AND local_trade_id=%s FOR UPDATE""",
                     (self.source_store, local_id)).fetchone()
                 if not ledger:
                     raise RuntimeError("Filled paper order is missing its durable paper_trade_ledger row")
-                quantity, cost, already_settled = ledger
-                if already_settled:
-                    continue
+                quantity, cost, already_settled, prior_pnl, ledger_settled_at = ledger
                 pnl = (100 * quantity - cost) if side == outcome else -cost
+                if already_settled:
+                    if int(prior_pnl) != pnl:
+                        raise RuntimeError("Official settlement conflicts with the already-recorded paper ledger P&L")
+                    effective_settled_at = ledger_settled_at or prior_settled_at or timestamp
+                    if status != "SETTLED" or prior_outcome != outcome or prior_settled_at != effective_settled_at:
+                        db.execute("""UPDATE public.btc_paper_orders SET status='SETTLED',
+                            settled_outcome=%s,settled_at=%s WHERE order_id=%s""",
+                            (outcome, effective_settled_at, order_id))
+                        self._event(db, order_id, status, "SETTLED", effective_settled_at,
+                                    {"official_outcome": outcome, "filled_quantity": quantity,
+                                     "paper_pnl_cents": pnl, "local_trade_id": local_id,
+                                     "reconciled_existing_ledger_settlement": True})
+                    results.append({"ticker": ticker, "quantity": quantity,
+                                    "pnl_cents": pnl, "settled": True,
+                                    "reconciled": status != "SETTLED"})
+                    continue
                 db.execute("""UPDATE public.paper_trade_ledger
                     SET settled=TRUE,pnl_cents=%s,settled_at=%s,mirrored_at=NOW()
                     WHERE source_store=%s AND local_trade_id=%s""",
@@ -360,11 +377,13 @@ class PaperFillLifecycle:
                 db.execute("""UPDATE public.btc_paper_orders SET status='SETTLED',
                     settled_outcome=%s,settled_at=%s WHERE order_id=%s""",
                     (outcome, timestamp, order_id))
-                self._event(db, order_id, status, "SETTLED", timestamp,
-                            {"official_outcome": outcome, "filled_quantity": quantity,
-                             "paper_pnl_cents": pnl, "local_trade_id": local_id})
+                if status != "SETTLED":
+                    self._event(db, order_id, status, "SETTLED", timestamp,
+                                {"official_outcome": outcome, "filled_quantity": quantity,
+                                 "paper_pnl_cents": pnl, "local_trade_id": local_id})
                 results.append({"ticker": ticker, "quantity": quantity,
-                                "pnl_cents": pnl, "settled": True})
+                                "pnl_cents": pnl, "settled": True,
+                                "reconciled": status == "SETTLED"})
         return results
 
     def status(self):

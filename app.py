@@ -21,6 +21,7 @@ from kalshi_account_history_sync import start_account_history_collector
 from live_auto import start_live_hourly_scheduler, seconds_until_next_quarter_hour
 from btc_official_settlements import start_official_settlement_collector
 from hourly_observation import start_quarter_hour_observation_collector
+from independent_public_btc_collector import start_independent_public_btc_collector
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 
@@ -1038,6 +1039,7 @@ if __name__ == "__main__":
     start_demo_readonly_verifier()
     start_official_settlement_collector()
     start_quarter_hour_observation_collector()
+    start_independent_public_btc_collector()
     start_demo_reconciliation_worker()
     start_demo_hourly_scheduler()
     port = int(os.environ.get("PORT", "10000"))

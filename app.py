@@ -15,7 +15,7 @@ from independent_btc import run_independent_prediction, IndependentSignalError
 from btc_reference_benchmark import build_reference_benchmark, record_reference_snapshot, ReferenceBenchmarkError
 from kalshi_demo import KalshiDemoClient, demo_status
 from demo_auto import run_demo_prediction_order, reconcile_demo_orders
-from kalshi_live import KalshiLiveOrderClient
+from kalshi_live import KalshiLiveOrderClient, MAX_ORDER_CENTS, MAX_DAILY_RISK_CENTS
 from position_reconciliation import reconcile_position_books
 from kalshi_account_history_sync import start_account_history_collector
 from live_auto import start_live_hourly_scheduler, seconds_until_next_quarter_hour
@@ -299,6 +299,9 @@ def durable_ledger_status():
         "connected": True,
         "configured": True,
         "committed_risk_today_cents": committed,
+        "daily_risk_cap_cents": MAX_DAILY_RISK_CENTS,
+        "risk_day_timezone": "UTC",
+        "risk_measurement": "worst_case_committed_all_in_exposure_not_realized_pnl",
         "live_trading_enabled": False,
     }
 
@@ -316,8 +319,8 @@ def production_readiness_snapshot():
         ledger = {"connected": False, "configured": bool(os.environ.get("LIVE_RISK_DB"))}
 
     risk_caps = (
-        os.environ.get("LIVE_MAX_TRADE_CENTS") == "50"
-        and os.environ.get("LIVE_DAILY_RISK_CAP_CENTS") == "200"
+        os.environ.get("LIVE_MAX_TRADE_CENTS") == str(MAX_ORDER_CENTS)
+        and os.environ.get("LIVE_DAILY_RISK_CAP_CENTS") == str(MAX_DAILY_RISK_CENTS)
     )
     emergency_stop_active = os.environ.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() != "OFF"
     try:
@@ -363,7 +366,7 @@ def production_readiness_snapshot():
         "production_key_format_valid": "Production private-key file and key ID are not verified.",
         "production_read_only_authentication": "Production read-only account authentication has not passed.",
         "durable_postgres_ledger": "Durable PostgreSQL risk ledger is not reachable.",
-        "risk_caps_configured": "Exact $0.50 per-order and $2.00 daily risk caps are not configured.",
+        "risk_caps_configured": "Exact $1,000 all-in per-order and $100 daily committed-exposure caps are not configured.",
         "emergency_stop_active": "Emergency stop must remain active until the final controlled release.",
         "complete_yes_no_order_lifecycle": "Complete YES/NO order, fill, cancel, settlement, and restart reconciliation is not implemented and tested.",
         "strategy_validated_out_of_sample": "BTC 15-minute strategy has not passed fee-aware out-of-sample validation.",
@@ -383,6 +386,13 @@ def production_readiness_snapshot():
         "account_message": account.get("message", "Production account status unavailable."),
         "ledger_configured": bool(ledger.get("configured")),
         "strategy_validation": strategy_validation,
+        "risk_policy": {
+            "max_order_all_in_cents": MAX_ORDER_CENTS,
+            "daily_committed_exposure_cap_cents": MAX_DAILY_RISK_CENTS,
+            "daily_budget_timezone": "UTC",
+            "measures_realized_loss": False,
+            "execution_allowed": False,
+        },
     }
 
 
@@ -423,8 +433,8 @@ def manual_live_order_authorization_snapshot():
         "production_read_only_authentication": False,
         "durable_postgres_ledger": bool(ledger.get("connected")),
         "risk_caps_configured": (
-            os.environ.get("LIVE_MAX_TRADE_CENTS") == "50"
-            and os.environ.get("LIVE_DAILY_RISK_CAP_CENTS") == "200"
+            os.environ.get("LIVE_MAX_TRADE_CENTS") == str(MAX_ORDER_CENTS)
+            and os.environ.get("LIVE_DAILY_RISK_CAP_CENTS") == str(MAX_DAILY_RISK_CENTS)
         ),
         "emergency_stop_released": os.environ.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() == "OFF",
         "live_switch_enabled": os.environ.get("LIVE_TRADING_ENABLED") == "1",
@@ -442,7 +452,7 @@ def manual_live_order_authorization_snapshot():
         "production_key_format_valid": "Production key format is not verified.",
         "production_read_only_authentication": "Production read-only account authentication is not verified; account-record access is intentionally not performed by this route.",
         "durable_postgres_ledger": "Durable PostgreSQL risk ledger is unavailable.",
-        "risk_caps_configured": "Exact $0.50 per-order and $2.00 daily risk caps are not configured.",
+        "risk_caps_configured": "Exact $1,000 all-in per-order and $100 daily committed-exposure caps are not configured.",
         "emergency_stop_released": "Emergency stop remains active.",
         "live_switch_enabled": "Live trading switch is disabled.",
         "live_auto_switch_enabled": "Live automation switch is disabled.",
@@ -524,6 +534,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/healthz":
             return self.json_response(200, {"status": "ok"})
+        restricted_get_paths = {
+            "/api/markets", "/api/btc/prediction-test",
+            "/api/btc/independent-prediction", "/api/btc/reference-benchmark",
+            "/api/btc/official-settlements/status",
+            "/api/account/status", "/api/account/reconciliation",
+            "/api/demo/status", "/api/demo/auto/reconcile",
+            "/api/demo/markets", "/api/demo/orders",
+        }
+        if self.path in restricted_get_paths or self.path.startswith("/api/demo/orders/"):
+            return self.json_response(423, {
+                "error": "Kalshi account, order, settlement, market, and order-book data access is disabled for this project workflow.",
+                "account_records_accessed": False,
+                "market_records_accessed": False,
+                "execution_allowed": False,
+            })
         if self.path == "/api/live-ledger/status":
             try:
                 return self.json_response(200, durable_ledger_status())
@@ -902,6 +927,13 @@ refresh();setInterval(refresh,60000);
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
         try:
             data = self.read_json()
+            if self.path in ("/api/btc/collect", "/api/live/orders",
+                             "/api/demo/auto-trade/run", "/api/demo/orders"):
+                return self.json_response(423, {
+                    "error": "Exchange collection and order submission are disabled; this service only runs the independent public BTC collector.",
+                    "orders_submitted": False,
+                    "execution_allowed": False,
+                })
             if self.path == "/api/btc/collect":
                 # Authenticated, read-only-source collection recovery used by
                 # the existing GitHub Actions keepalive watchdog. The collector
@@ -975,6 +1007,12 @@ refresh();setInterval(refresh,60000);
                 "account_records_accessed": False,
             })
         prefix = "/api/demo/orders/"
+        if self.path.startswith(prefix):
+            return self.json_response(423, {
+                "error": "Demo order reads and cancellations are disabled for this project workflow.",
+                "orders_cancelled": False,
+                "execution_allowed": False,
+            })
         if not self.path.startswith(prefix):
             return self.json_response(404, {"error":"Not found"})
         parsed = urllib.parse.urlsplit(self.path)
@@ -1033,14 +1071,9 @@ def start_demo_hourly_scheduler():
 
 
 if __name__ == "__main__":
-    start_live_hourly_scheduler(production_readiness_snapshot)
-    from demo_lifecycle_probe import start_demo_lifecycle_probe
-    start_demo_lifecycle_probe()
-    start_demo_readonly_verifier()
-    start_official_settlement_collector()
-    start_quarter_hour_observation_collector()
+    # Only the independent public BTC collector is scheduled here. No Kalshi
+    # account, market, order-book, order, fill, or settlement polling; Demo
+    # workflows; or automatic live-order scheduler is started by this service.
     start_independent_public_btc_collector()
-    start_demo_reconciliation_worker()
-    start_demo_hourly_scheduler()
     port = int(os.environ.get("PORT", "10000"))
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

@@ -33,8 +33,8 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
 
     @patch.dict("os.environ", {
         "KALSHI_ENV": "production",
-        "LIVE_MAX_TRADE_CENTS": "50",
-        "LIVE_DAILY_RISK_CAP_CENTS": "200",
+        "LIVE_MAX_TRADE_CENTS": "100000",
+        "LIVE_DAILY_RISK_CAP_CENTS": "10000",
         "LIVE_EMERGENCY_STOP": "ON",
     }, clear=True)
     @patch("app.production_key_status", return_value={"ready_to_test": True})
@@ -92,8 +92,8 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
     })
     @patch.dict("os.environ", {
         "KALSHI_ENV": "production",
-        "LIVE_MAX_TRADE_CENTS": "50",
-        "LIVE_DAILY_RISK_CAP_CENTS": "200",
+        "LIVE_MAX_TRADE_CENTS": "100000",
+        "LIVE_DAILY_RISK_CAP_CENTS": "10000",
         "LIVE_EMERGENCY_STOP": "OFF",
         "LIVE_TRADING_ENABLED": "1",
         "LIVE_AUTO_TRADING_ENABLED": "1",

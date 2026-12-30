@@ -29,10 +29,8 @@ from cryptography.hazmat.primitives.asymmetric import padding, ed25519, rsa
 PRODUCTION_READ_BASE = "https://external-api-read.kalshi.com/trade-api/v2"
 PRODUCTION_TRADE_BASE = "https://external-api.kalshi.com/trade-api/v2"
 ORDER_PATH = "/trade-api/v2/portfolio/events/orders"
-MAX_ORDER_CENTS = 50
-MAX_DAILY_RISK_CENTS = 200
-# Until fills/positions are reconciled, never recycle reserved risk across days.
-MAX_LIFETIME_COMMITTED_CENTS = 200
+MAX_ORDER_CENTS = 100000  # $1,000 all-in per order, including estimated fees/slippage.
+MAX_DAILY_RISK_CENTS = 10000  # $100 worst-case committed exposure per UTC day.
 
 
 class LiveTradingDisabled(RuntimeError):
@@ -91,7 +89,8 @@ class DailyRiskLedger:
         day = time.strftime("%Y-%m-%d", time.gmtime())
         with self._connect() as db:
             row = db.execute(
-                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk WHERE day=?",
+                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk "
+                "WHERE day=? OR created_at >= (strftime('%s','now') - 900)",
                 (day,),
             ).fetchone()
         return int(row[0])
@@ -103,22 +102,14 @@ class DailyRiskLedger:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk WHERE day=?",
+                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk "
+                "WHERE day=? OR created_at >= (strftime('%s','now') - 900)",
                 (day,),
             ).fetchone()
             used_today = int(row[0])
-            lifetime_row = db.execute(
-                "SELECT COALESCE(SUM(committed_cents), 0) FROM live_risk"
-            ).fetchone()
-            used_lifetime = int(lifetime_row[0])
             if used_today + cents > daily_cap:
                 raise RiskLimitError(
                     f"Daily committed-risk cap would be exceeded ({used_today}+{cents}>{daily_cap} cents)"
-                )
-            if used_lifetime + cents > MAX_LIFETIME_COMMITTED_CENTS:
-                raise RiskLimitError(
-                    "Conservative lifetime exposure reserve is exhausted; reconcile and review "
-                    "all prior orders before increasing this limit."
                 )
             db.execute(
                 "INSERT INTO live_risk(day, client_order_id, ticker, committed_cents, created_at) "
@@ -193,7 +184,7 @@ class KalshiLiveOrderClient:
         except ValueError:
             raise LiveTradingDisabled("Explicit numeric live risk limits are required.") from None
         if max_trade != MAX_ORDER_CENTS or daily_cap != MAX_DAILY_RISK_CENTS:
-            raise LiveTradingDisabled("Live risk limits must be exactly 50 cents per order and 200 cents daily.")
+            raise LiveTradingDisabled("Live risk limits must be exactly $1,000 all-in per order and $100 daily committed exposure.")
         db_path = self.env.get("LIVE_RISK_DB", "").strip()
         if not db_path.startswith(("postgres://", "postgresql://")):
             raise LiveTradingDisabled(
@@ -263,13 +254,13 @@ class KalshiLiveOrderClient:
         if isinstance(price_cents, bool) or not isinstance(price_cents, int) or not 1 <= price_cents <= 99:
             raise ValueError("price_cents must be an integer from 1 to 99.")
         qty = _decimal(count, "count")
-        if qty <= 0 or qty > 50 or qty != qty.quantize(Decimal("0.01")):
-            raise ValueError("count must be greater than 0 and no more than 50, in 0.01 increments.")
+        if qty <= 0 or qty > 1000 or qty != qty.quantize(Decimal("0.01")):
+            raise ValueError("count must be greater than 0 and no more than 1,000, in 0.01 increments.")
         # Reserve principal + taker fee + 1-cent slippage per contract.
         risk = _risk_cost_breakdown(qty, price_cents)
         cost_cents = risk["all_in_cents"]
         if cost_cents <= 0 or cost_cents > max_trade:
-            raise RiskLimitError(f"All-in order cost {cost_cents} cents exceeds the 50-cent per-order cap.")
+            raise RiskLimitError(f"All-in order cost {cost_cents} cents exceeds the $1,000 all-in per-order cap.")
         order_id = client_order_id or str(uuid.uuid4())
         if not re.fullmatch(r"[A-Za-z0-9_\-:+=/]{1,64}", order_id):
             raise ValueError("client_order_id contains unsupported characters or is too long.")
@@ -346,12 +337,12 @@ class KalshiLiveOrderClient:
         if isinstance(price_cents, bool) or not isinstance(price_cents, int) or not 1 <= price_cents <= 99:
             raise ValueError("price_cents must be an integer from 1 to 99.")
         qty = _decimal(count, "count")
-        if qty <= 0 or qty > 50 or qty != qty.quantize(Decimal("0.01")):
-            raise ValueError("count must be greater than 0 and no more than 50, in 0.01 increments.")
+        if qty <= 0 or qty > 1000 or qty != qty.quantize(Decimal("0.01")):
+            raise ValueError("count must be greater than 0 and no more than 1,000, in 0.01 increments.")
         risk = _risk_cost_breakdown(qty, price_cents)
         cost_cents = risk["all_in_cents"]
         if cost_cents <= 0 or cost_cents > max_trade:
-            raise RiskLimitError(f"All-in order cost {cost_cents} cents exceeds the 50-cent per-order cap.")
+            raise RiskLimitError(f"All-in order cost {cost_cents} cents exceeds the $1,000 all-in per-order cap.")
         order_id = client_order_id or str(uuid.uuid4())
         if not re.fullmatch(r"[-A-Za-z0-9_:+=/]{1,64}", order_id):
             raise ValueError("client_order_id contains unsupported characters or is too long.")

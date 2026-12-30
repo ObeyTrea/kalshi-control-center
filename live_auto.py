@@ -20,9 +20,9 @@ from btc_validation import record_observation, validation_status
 from kalshi_live import KalshiLiveOrderClient
 
 
-MAX_ALL_IN_CENTS = 50
+MAX_ALL_IN_CENTS = 100000
 SLIPPAGE_CENTS = 1
-DAILY_CAP_CENTS = 200
+DAILY_CAP_CENTS = 10000
 
 
 def choose_live_candidate(prediction, max_all_in_cents=MAX_ALL_IN_CENTS,
@@ -74,8 +74,8 @@ def _controls_enabled(environ=None):
         and env.get("LIVE_TRADING_ENABLED") == "1"
         and env.get("LIVE_EMERGENCY_STOP", "ON").strip().upper() == "OFF"
         and env.get("KALSHI_ENV", "").strip().lower() == "production"
-        and env.get("LIVE_MAX_TRADE_CENTS") == "50"
-        and env.get("LIVE_DAILY_RISK_CAP_CENTS") == "200"
+        and env.get("LIVE_MAX_TRADE_CENTS") == "100000"
+        and env.get("LIVE_DAILY_RISK_CAP_CENTS") == "10000"
         and env.get("LIVE_RISK_ACK") == "I_ACCEPT_LIVE_RISK_LIMITS"
     )
 

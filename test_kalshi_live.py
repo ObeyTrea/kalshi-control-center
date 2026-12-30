@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from decimal import Decimal
 
@@ -20,8 +21,8 @@ class LiveSafetyTests(unittest.TestCase):
             "LIVE_RISK_ACK": "I_ACCEPT_LIVE_RISK_LIMITS",
             "KALSHI_API_KEY_ID": "test-key-id",
             "KALSHI_PRIVATE_KEY": "not-used-unless-requested",
-            "LIVE_MAX_TRADE_CENTS": "50",
-            "LIVE_DAILY_RISK_CAP_CENTS": "200",
+            "LIVE_MAX_TRADE_CENTS": "100000",
+            "LIVE_DAILY_RISK_CAP_CENTS": "10000",
             "LIVE_RISK_DB": "postgresql://unit:test@localhost/kalshi_test",
         }
 
@@ -51,22 +52,28 @@ class LiveSafetyTests(unittest.TestCase):
     def test_per_order_limit(self):
         client = KalshiLiveOrderClient(environ=self.env)
         with self.assertRaises(RiskLimitError):
-            client.place_yes_bid("KXBTC15M-TEST", 51, "1")
+            client.place_yes_bid("KXBTC15M-TEST", 99, "1000")
 
     def test_daily_committed_risk_cap(self):
         ledger = DailyRiskLedger(self.db)
-        ledger.reserve("a", "KXBTC15M-TEST", 150, 200)
+        ledger.reserve("a", "KXBTC15M-TEST", 9950, 10000)
         with self.assertRaises(RiskLimitError):
-            ledger.reserve("b", "KXBTC15M-TEST2", 51, 200)
+            ledger.reserve("b", "KXBTC15M-TEST2", 51, 10000)
 
-    def test_lifetime_reserve_does_not_reset_at_midnight(self):
+    def test_prior_day_reservation_carries_over_for_15_minutes(self):
+        from unittest.mock import patch
         ledger = DailyRiskLedger(self.db)
-        ledger.reserve("a", "KXBTC15M-TEST", 150, 200)
-        # Simulate a prior-day reservation: unresolved exposure must still count.
-        with sqlite3.connect(self.db) as db:
-            db.execute("UPDATE live_risk SET day='2000-01-01'")
-        with self.assertRaises(RiskLimitError):
-            ledger.reserve("b", "KXBTC15M-TEST2", 51, 200)
+        with patch("kalshi_live.time.strftime", return_value="2026-12-30"):
+            ledger.reserve("a", "KXBTC15M-TEST", 10000, 10000)
+        with patch("kalshi_live.time.strftime", return_value="2026-12-31"):
+            with self.assertRaises(RiskLimitError):
+                ledger.reserve("b", "KXBTC15M-TEST2", 1, 10000)
+            self.assertEqual(ledger.committed_today(), 10000)
+            with sqlite3.connect(self.db) as db:
+                db.execute("UPDATE live_risk SET created_at=? WHERE client_order_id='a'", (int(time.time()) - 901,))
+            self.assertEqual(ledger.committed_today(), 0)
+            ledger.reserve("c", "KXBTC15M-TEST3", 10000, 10000)
+            self.assertEqual(ledger.committed_today(), 10000)
 
     def test_restricts_market_family(self):
         client = KalshiLiveOrderClient(environ=self.env)

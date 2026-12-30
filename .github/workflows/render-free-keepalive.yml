@@ -34,3 +34,25 @@ jobs:
             fi
             sleep 5
           done
+
+      - name: Recover the current independent public BTC collection slot if stale
+        env:
+          RENDER_APP_USERNAME: ${{ secrets.RENDER_APP_USERNAME }}
+          RENDER_APP_PASSWORD: ${{ secrets.RENDER_APP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$RENDER_APP_USERNAME" ] || [ -z "$RENDER_APP_PASSWORD" ]; then
+            echo "Missing GitHub Actions secrets RENDER_APP_USERNAME and/or RENDER_APP_PASSWORD; set them to the Render APP_USERNAME and APP_PASSWORD." >&2
+            exit 1
+          fi
+          code="$(curl --silent --show-error --output /tmp/btc-collection-recovery.json --write-out '%{http_code}' --max-time 30 \
+            --user "${RENDER_APP_USERNAME}:${RENDER_APP_PASSWORD}" \
+            --header "Content-Type: application/json" \
+            --data '{}' \
+            "https://kalshi-demo-monitor.onrender.com/api/btc/collect" || true)"
+          cat /tmp/btc-collection-recovery.json
+          if [ "$code" != "200" ]; then
+            echo "Independent BTC collection recovery returned HTTP $code." >&2
+            exit 1
+          fi

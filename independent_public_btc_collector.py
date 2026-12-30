@@ -293,6 +293,95 @@ def collect_independent_public_btc_run(now=None, benchmark_fn=None,
         }
 
 
+
+def collection_recovery_decision(now=None, last_successful_at=None,
+                                 max_staleness_seconds=14 * 60,
+                                 max_slot_age_seconds=MAX_STARTUP_CATCHUP_AGE_SECONDS):
+    """Decide whether to collect the current slot; never replay historical slots."""
+    now = _utc(now)
+    if last_successful_at is not None:
+        last_successful_at = _utc(last_successful_at)
+        age = (now - last_successful_at).total_seconds()
+        if age < -30:
+            return {"status": "SKIPPED_FUTURE_TIMESTAMP",
+                    "age_seconds": age, "execution_allowed": False}
+        if age <= max_staleness_seconds:
+            return {"status": "SKIPPED_RECENT_COLLECTION",
+                    "age_seconds": age, "execution_allowed": False}
+
+    slot = latest_scheduled_slot(now)
+    slot_age = (now - slot).total_seconds() if slot is not None else None
+    if slot is None or slot_age < 0 or slot_age > max_slot_age_seconds:
+        return {"status": "SKIPPED_OUTSIDE_SLOT_WINDOW",
+                "scheduled_for_utc": slot.isoformat() if slot else None,
+                "slot_age_seconds": slot_age, "execution_allowed": False}
+    return {"status": "RECOVERY_REQUIRED",
+            "scheduled_for_utc": slot.isoformat(),
+            "slot_age_seconds": slot_age, "execution_allowed": False}
+
+
+def recover_independent_public_btc_collection(now=None, database_url=None,
+                                                connect=None):
+    """Collect only the current scheduled slot when persisted data is stale.
+
+    The watchdog may recover a current slot after a service wake-up. It never
+    synthesizes observations for older missed slots and never calls an exchange
+    account, market, order-book, order, fill, or settlement endpoint.
+    """
+    now = _utc(now)
+    url = database_url if database_url is not None else validation_database_url()
+    if not url or not url.startswith(("postgres://", "postgresql://")):
+        return {"status": "DATABASE_UNAVAILABLE", "execution_allowed": False,
+                "real_orders_sent": False}
+    if connect is None:
+        import psycopg
+        connect = psycopg.connect
+
+    try:
+        with connect(url) as db:
+            with db.cursor() as cur:
+                cur.execute("SELECT to_regclass('public.btc_public_collection_runs')")
+                table_exists = bool(cur.fetchone()[0])
+                last_successful_at = None
+                if table_exists:
+                    cur.execute("""
+                        SELECT MAX(completed_at_utc)
+                        FROM btc_public_collection_runs
+                        WHERE status = 'SUCCESS' AND quality_status = 'PASS'
+                    """)
+                    last_successful_at = cur.fetchone()[0]
+    except Exception as exc:
+        return {"status": "FRESHNESS_CHECK_FAILED",
+                "error_type": type(exc).__name__,
+                "execution_allowed": False, "real_orders_sent": False}
+
+    decision = collection_recovery_decision(now, last_successful_at)
+    if decision["status"] != "RECOVERY_REQUIRED":
+        return {**decision, "execution_allowed": False,
+                "real_orders_sent": False}
+
+    slot = latest_scheduled_slot(now)
+    try:
+        # A brand-new database has no run table yet; the collector's existing
+        # persistence path creates it transactionally on this first real run.
+        if table_exists and scheduled_slot_already_recorded(
+                slot, database_url=url, connect=connect):
+            return {"status": "SKIPPED_SLOT_ALREADY_RECORDED",
+                    "scheduled_for_utc": slot.isoformat(),
+                    "execution_allowed": False, "real_orders_sent": False}
+    except Exception as exc:
+        return {"status": "DUPLICATE_CHECK_FAILED",
+                "error_type": type(exc).__name__,
+                "execution_allowed": False, "real_orders_sent": False}
+
+    result = collect_independent_public_btc_run(
+        now=now, database_url=url, connect=connect
+    )
+    return {**result, "recovery_trigger": "freshness_watchdog",
+            "historical_backfill": False,
+            "execution_allowed": False, "real_orders_sent": False}
+
+
 def start_independent_public_btc_collector():
     """Start the independent public-venue collector on UTC :10/:25/:40/:55."""
     if not validation_database_url():

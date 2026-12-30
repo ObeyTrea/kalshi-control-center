@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import unittest
 
 from independent_public_btc_collector import startup_catchup_slot
 
@@ -88,7 +89,7 @@ def test_persistence_guard_skips_duplicate_slot_under_advisory_lock():
     assert not any(query.lstrip().startswith("INSERT") for query in queries)
 
 
-class CollectionRecoveryDecisionTests(__import__("unittest").TestCase):
+class CollectionRecoveryDecisionTests(unittest.TestCase):
     def test_recovers_current_slot_when_last_success_is_stale(self):
         from independent_public_btc_collector import collection_recovery_decision
         now = datetime(2026, 12, 30, 7, 25, 30, tzinfo=timezone.utc)

@@ -50,6 +50,39 @@ def seconds_until_next_slot(now=None):
     return max(1.0, (target - now).total_seconds())
 
 
+MAX_STARTUP_CATCHUP_AGE_SECONDS = 600
+
+
+def startup_catchup_slot(now=None, max_age_seconds=MAX_STARTUP_CATCHUP_AGE_SECONDS):
+    """Return the most recent scheduled slot if startup is within the catch-up window."""
+    now = _utc(now)
+    slot = latest_scheduled_slot(now)
+    if slot is None:
+        return None
+    age = (now - slot).total_seconds()
+    if 0 <= age <= max_age_seconds:
+        return slot
+    return None
+
+
+def scheduled_slot_already_recorded(slot, database_url=None, connect=None):
+    """Read-only duplicate guard: never recollect a slot already in the run audit."""
+    url = database_url if database_url is not None else validation_database_url()
+    if not url or not url.startswith(("postgres://", "postgresql://")):
+        raise RuntimeError("Research database is not configured.")
+    if connect is None:
+        import psycopg
+        connect = psycopg.connect
+    with connect(url) as db:
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT EXISTS (SELECT 1 FROM btc_public_collection_runs "
+                "WHERE scheduled_for_utc = %s)",
+                (slot,),
+            )
+            return bool(cur.fetchone()[0])
+
+
 def _persist_and_verify(run_id, scheduled_for, started_at, snapshot=None,
                         status="SOURCE_FAILURE", error_type=None,
                         error_message=None, database_url=None, connect=None):
@@ -116,6 +149,24 @@ def _persist_and_verify(run_id, scheduled_for, started_at, snapshot=None,
                     UNIQUE (benchmark_id, benchmark_version, generated_at_utc)
                 )
             """)
+            # Serialize the check and all writes under the same transaction lock.
+            # The earlier startup check is only an optimization; this is the
+            # authoritative guard against two instances racing on one slot.
+            cur.execute(
+                "SELECT EXISTS (SELECT 1 FROM btc_public_collection_runs "
+                "WHERE scheduled_for_utc = %s)",
+                (scheduled_for,),
+            )
+            if cur.fetchone()[0]:
+                return {
+                    "run_id": str(run_id),
+                    "status": "DUPLICATE_SLOT",
+                    "scheduled_for_utc": scheduled_for.isoformat(),
+                    "duplicate_slot": True,
+                    "database_write_verified": False,
+                    "execution_allowed": False,
+                    "real_orders_sent": False,
+                }
             if snapshot:
                 cur.execute("""
                     INSERT INTO btc_reference_benchmark_observations
@@ -251,6 +302,30 @@ def start_independent_public_btc_collector():
 
     def worker():
         while True:
+            now = _utc()
+            catchup_slot = startup_catchup_slot(now)
+            if catchup_slot is not None:
+                try:
+                    already_recorded = scheduled_slot_already_recorded(catchup_slot)
+                    if already_recorded:
+                        print(json.dumps({
+                            "event": "independent_public_btc_catchup_skipped",
+                            "scheduled_for_utc": catchup_slot.isoformat(),
+                            "reason": "slot_already_recorded",
+                        }), flush=True)
+                    else:
+                        result = collect_independent_public_btc_run(now=now)
+                        print("independent_public_btc_catchup", json.dumps(result, default=str),
+                              flush=True)
+                except Exception as exc:
+                    print(json.dumps({
+                        "event": "independent_public_btc_catchup_check_failed",
+                        "scheduled_for_utc": catchup_slot.isoformat(),
+                        "error_type": type(exc).__name__,
+                        "execution_allowed": False,
+                        "real_orders_sent": False,
+                    }), flush=True)
+
             delay = seconds_until_next_slot()
             print(json.dumps({
                 "event": "independent_public_btc_collector_waiting",

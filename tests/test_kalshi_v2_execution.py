@@ -32,7 +32,7 @@ class KalshiV2ExecutionTests(unittest.TestCase):
             "LIVE_TRADING_ENABLED": "1", "KALSHI_ENV": "production",
             "LIVE_RISK_ACK": "I_ACCEPT_LIVE_RISK_LIMITS", "LIVE_EMERGENCY_STOP": "OFF",
             "KALSHI_API_KEY_ID": "test-key", "KALSHI_PRIVATE_KEY": pem,
-            "LIVE_MAX_TRADE_CENTS": "50", "LIVE_DAILY_RISK_CAP_CENTS": "200",
+            "LIVE_MAX_TRADE_CENTS": "100000", "LIVE_DAILY_RISK_CAP_CENTS": "10000",
             "LIVE_RISK_DB": "postgresql://unit:test@localhost/kalshi_test",
         }
         Ledger.calls = []
@@ -57,7 +57,7 @@ class KalshiV2ExecutionTests(unittest.TestCase):
     def test_no_bid_enforces_cost_limit_before_network(self):
         with patch("kalshi_live.DailyRiskLedger", Ledger):
             with self.assertRaises(ValueError):
-                self.client().place_no_bid("KXBTC15M-TEST", 30, "2.00")
+                self.client().place_no_bid("KXBTC15M-TEST", 99, "1000")
         self.assertEqual(self.requests, [])
 
     def test_cancel_and_get_order_use_v2_order_path(self):

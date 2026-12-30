@@ -42,8 +42,8 @@ class V2OrderContractTests(unittest.TestCase):
             "LIVE_RISK_ACK": "I_ACCEPT_LIVE_RISK_LIMITS",
             "KALSHI_API_KEY_ID": "unit-test-key",
             "KALSHI_PRIVATE_KEY": pem,
-            "LIVE_MAX_TRADE_CENTS": "50",
-            "LIVE_DAILY_RISK_CAP_CENTS": "200",
+            "LIVE_MAX_TRADE_CENTS": "100000",
+            "LIVE_DAILY_RISK_CAP_CENTS": "10000",
             "LIVE_RISK_DB": "postgresql://unit:test@localhost/kalshi_test",
         }
         self.response = Response({

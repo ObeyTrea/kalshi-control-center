@@ -39,7 +39,7 @@ class LiveAutoTests(unittest.TestCase):
             "model_yes_probability": 0.95,
             "yes_ask": 0.48,
             "no_ask": 0.95,
-        }))
+        }, max_all_in_cents=50))
 
     def test_rejects_edge_below_seven_cents_net(self):
         self.assertIsNone(choose_live_candidate({

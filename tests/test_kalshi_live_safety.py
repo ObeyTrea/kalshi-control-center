@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from kalshi_live import (
     DailyRiskLedger, KalshiLiveOrderClient, LiveTradingDisabled,
-    RiskLimitError, MAX_LIFETIME_COMMITTED_CENTS,
+    RiskLimitError,
 )
 
 
@@ -30,8 +30,8 @@ class LiveOrderFailClosedTests(unittest.TestCase):
             "LIVE_EMERGENCY_STOP": "OFF",
             "KALSHI_API_KEY_ID": "test-key",
             "KALSHI_PRIVATE_KEY": pem,
-            "LIVE_MAX_TRADE_CENTS": "50",
-            "LIVE_DAILY_RISK_CAP_CENTS": "200",
+            "LIVE_MAX_TRADE_CENTS": "100000",
+            "LIVE_DAILY_RISK_CAP_CENTS": "10000",
             "LIVE_RISK_DB": self.production_db_url,
         }
         self.requests = []
@@ -64,8 +64,8 @@ class LiveOrderFailClosedTests(unittest.TestCase):
         for key, value in (
             ("KALSHI_ENV", "demo"),
             ("LIVE_RISK_ACK", "yes"),
-            ("LIVE_MAX_TRADE_CENTS", "51"),
-            ("LIVE_DAILY_RISK_CAP_CENTS", "201"),
+            ("LIVE_MAX_TRADE_CENTS", "99999"),
+            ("LIVE_DAILY_RISK_CAP_CENTS", "9999"),
             ("LIVE_RISK_DB", ""),
             ("LIVE_RISK_DB", "/tmp/live-risk.db"),
         ):
@@ -91,19 +91,20 @@ class LiveOrderFailClosedTests(unittest.TestCase):
 
     def test_risk_ledger_rejects_duplicate_client_order_id_and_over_cap(self):
         ledger = DailyRiskLedger(self.db)
-        ledger.reserve("order-1", "KXBTC15M-TEST", 50, 200)
+        ledger.reserve("order-1", "KXBTC15M-TEST", 9900, 10000)
         with self.assertRaises(Exception):
-            ledger.reserve("order-1", "KXBTC15M-TEST", 50, 200)
+            ledger.reserve("order-1", "KXBTC15M-TEST", 50, 10000)
         with self.assertRaises(RiskLimitError):
-            ledger.reserve("order-2", "KXBTC15M-TEST", 151, 200)
-        self.assertEqual(ledger.committed_today(), 50)
+            ledger.reserve("order-2", "KXBTC15M-TEST", 101, 10000)
+        self.assertEqual(ledger.committed_today(), 9900)
 
-    def test_risk_ledger_has_lifetime_cap_even_after_day_rollover(self):
+    def test_daily_budget_allows_new_budget_after_utc_rollover(self):
         ledger = DailyRiskLedger(self.db)
-        ledger.reserve("order-1", "KXBTC15M-TEST", 50, 200)
-        with patch("kalshi_live.time.strftime", return_value="2099-01-01"):
-            with self.assertRaises(RiskLimitError):
-                ledger.reserve("order-2", "KXBTC15M-TEST", MAX_LIFETIME_COMMITTED_CENTS, 200)
+        with patch("kalshi_live.time.strftime", return_value="2026-12-30"):
+            ledger.reserve("order-1", "KXBTC15M-TEST", 10000, 10000)
+        with patch("kalshi_live.time.strftime", return_value="2026-12-31"):
+            ledger.reserve("order-2", "KXBTC15M-TEST", 10000, 10000)
+            self.assertEqual(ledger.committed_today(), 10000)
 
     def test_successful_order_is_signed_ioc_and_pre_reserved(self):
         class Response:

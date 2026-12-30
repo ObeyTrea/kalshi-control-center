@@ -362,7 +362,10 @@ def recover_independent_public_btc_collection(now=None, database_url=None,
 
     slot = latest_scheduled_slot(now)
     try:
-        if scheduled_slot_already_recorded(slot, database_url=url, connect=connect):
+        # A brand-new database has no run table yet; the collector's existing
+        # persistence path creates it transactionally on this first real run.
+        if table_exists and scheduled_slot_already_recorded(
+                slot, database_url=url, connect=connect):
             return {"status": "SKIPPED_SLOT_ALREADY_RECORDED",
                     "scheduled_for_utc": slot.isoformat(),
                     "execution_allowed": False, "real_orders_sent": False}

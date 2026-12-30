@@ -927,7 +927,7 @@ refresh();setInterval(refresh,60000);
             return self.json_response(429, {"error":"Too many requests; wait one minute"})
         try:
             data = self.read_json()
-            if self.path in ("/api/btc/collect", "/api/live/orders",
+            if self.path in ("/api/live/orders",
                              "/api/demo/auto-trade/run", "/api/demo/orders"):
                 return self.json_response(423, {
                     "error": "Exchange collection and order submission are disabled; this service only runs the independent public BTC collector.",
@@ -935,14 +935,17 @@ refresh();setInterval(refresh,60000);
                     "execution_allowed": False,
                 })
             if self.path == "/api/btc/collect":
-                # Authenticated, read-only-source collection recovery used by
-                # the existing GitHub Actions keepalive watchdog. The collector
-                # writes genuine research observations and paper lifecycle rows
-                # only; it never submits exchange orders.
-                from hourly_observation import collect_quarter_hour_cycle
-                result = collect_quarter_hour_cycle(force=False)
+                # Authenticated watchdog recovery for the independent public
+                # Coinbase/Kraken/Bitstamp/Gemini collector only. This path
+                # cannot read exchange records or submit orders.
+                from independent_public_btc_collector import (
+                    recover_independent_public_btc_collection,
+                )
+                result = recover_independent_public_btc_collection()
                 status = 200 if result.get("status") in (
-                    "COLLECTION_CYCLE_COMPLETED", "SKIPPED_RECENT_COLLECTION"
+                    "SUCCESS", "SKIPPED_RECENT_COLLECTION",
+                    "SKIPPED_OUTSIDE_SLOT_WINDOW",
+                    "SKIPPED_SLOT_ALREADY_RECORDED",
                 ) else 503
                 return self.json_response(status, result)
             if self.path == "/api/live/orders":

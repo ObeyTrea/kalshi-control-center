@@ -86,3 +86,39 @@ def test_persistence_guard_skips_duplicate_slot_under_advisory_lock():
     assert any("pg_advisory_xact_lock" in query for query in queries)
     assert any("SELECT EXISTS" in query for query in queries)
     assert not any(query.lstrip().startswith("INSERT") for query in queries)
+
+
+class CollectionRecoveryDecisionTests(__import__("unittest").TestCase):
+    def test_recovers_current_slot_when_last_success_is_stale(self):
+        from independent_public_btc_collector import collection_recovery_decision
+        now = datetime(2026, 12, 30, 7, 25, 30, tzinfo=timezone.utc)
+        last = datetime(2026, 12, 30, 7, 10, 0, tzinfo=timezone.utc)
+        result = collection_recovery_decision(now, last)
+        self.assertEqual(result["status"], "RECOVERY_REQUIRED")
+        self.assertEqual(result["scheduled_for_utc"], "2026-12-30T07:25:00+00:00")
+
+    def test_skips_when_recent_success_is_present(self):
+        from independent_public_btc_collector import collection_recovery_decision
+        now = datetime(2026, 12, 30, 7, 29, 0, tzinfo=timezone.utc)
+        last = datetime(2026, 12, 30, 7, 25, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            collection_recovery_decision(now, last)["status"],
+            "SKIPPED_RECENT_COLLECTION",
+        )
+
+    def test_does_not_replay_old_missed_slot(self):
+        from independent_public_btc_collector import collection_recovery_decision
+        now = datetime(2026, 12, 30, 7, 36, 0, tzinfo=timezone.utc)
+        last = datetime(2026, 12, 30, 7, 10, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            collection_recovery_decision(now, last)["status"],
+            "SKIPPED_OUTSIDE_SLOT_WINDOW",
+        )
+
+    def test_does_not_backfill_when_no_prior_success_and_slot_is_old(self):
+        from independent_public_btc_collector import collection_recovery_decision
+        now = datetime(2026, 12, 30, 7, 36, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            collection_recovery_decision(now, None)["status"],
+            "SKIPPED_OUTSIDE_SLOT_WINDOW",
+        )

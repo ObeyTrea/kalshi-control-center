@@ -1,3 +1,5 @@
+> **Current source of truth:** [Cross-platform project state](docs/CROSS_PLATFORM_PROJECT_STATE.md). Verified against GitHub, Render, and Neon on 2026-12-31 03:13:48 UTC. The historical setup notes below may contain superseded descriptions; use the linked state document and the latest Neon `btc_chatgpt_reviews` checkpoint for current operating facts. Secret values are never copied into documentation.
+
 # Kalshi Control Center — monitored paper-trading build
 
 This repository currently provides a password-protected web monitor, public Kalshi market reads, optional authenticated read-only account snapshots, and a local SQLite paper ledger.

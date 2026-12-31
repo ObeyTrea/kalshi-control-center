@@ -22,7 +22,7 @@ Do not create replacement databases, services, repositories, collectors, or paid
 - Deployed commit exactly matches GitHub `main`: `8a3679e0611e2ff9b06aed40e056d4edc57259ec` (`Wire fail-closed live scheduler into service startup (#104)`).
 - Deployment completed at 2026-12-31 02:19:10 UTC. Build and deploy events succeeded.
 - Service health-check requests returned HTTP 200. No Render warning/error-level logs were returned for 2026-12-31 00:00–03:20 UTC.
-- A separate app/request-log query for 02:40:10–03:14 UTC returned no entries. The latest visible service activity is clustered at 02:40 UTC; the Render control plane still reports the deploy live and service not suspended. Treat this as an observability/freshness gap, not proof the process is healthy or stopped.
+- A separate app/request-log query for 02:40:10–03:14 UTC returned five entries at 02:40:10 UTC (health checks plus the final collector-cycle logs) and no later entries through 03:14 UTC. The Render control plane still reports the deploy live and service not suspended. Treat the absence of later logs as an observability/freshness gap, not proof the process is healthy or stopped.
 - Service configuration: `pip install -r requirements.txt`, `python app.py`, health path `/healthz`, one instance, Free plan. No deployment or restart was initiated during this reconciliation.
 
 ## 3. Neon ledger — current persisted counts

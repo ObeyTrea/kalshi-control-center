@@ -1074,9 +1074,16 @@ def start_demo_hourly_scheduler():
 
 
 if __name__ == "__main__":
-    # Only the independent public BTC collector is scheduled here. No Kalshi
-    # account, market, order-book, order, fill, or settlement polling; Demo
-    # workflows; or automatic live-order scheduler is started by this service.
+    # Keep the independent public BTC spot collector running on its own schedule.
     start_independent_public_btc_collector()
+
+    # Build the existing point-in-time BTC validation dataset from read-only
+    # public CF-BRTI predictions/order-book snapshots and official public
+    # KXBTC15M settlement outcomes. These collectors do not access account
+    # records or submit exchange orders. Paper lifecycle records remain separate.
+    start_official_settlement_collector()
+    start_quarter_hour_observation_collector()
+
+    # No Demo or automatic live-order scheduler is started by this service.
     port = int(os.environ.get("PORT", "10000"))
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

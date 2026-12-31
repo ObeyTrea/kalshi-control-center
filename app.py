@@ -1084,6 +1084,11 @@ if __name__ == "__main__":
     start_official_settlement_collector()
     start_quarter_hour_observation_collector()
 
-    # No Demo or automatic live-order scheduler is started by this service.
+    # The existing Production runner self-disables unless explicitly configured.
+    # Its readiness provider remains fail-closed; it cannot submit orders unless
+    # every existing lifecycle, validation, and risk gate independently passes.
+    start_live_hourly_scheduler(production_readiness_snapshot)
+
+    # Demo execution remains disabled in this service.
     port = int(os.environ.get("PORT", "10000"))
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

@@ -189,5 +189,39 @@ class BtcValidationTests(unittest.TestCase):
         self.assertEqual(result["qualifying_holdout_trades"], 0)
 
 
+    def test_validation_accepts_only_integer_signal_scores_from_one_through_999(self):
+        base = {
+            "market_ticker": "KXBTC15M-SCORE-BOUNDARY",
+            "time": "2026-12-26T10:15:00+00:00",
+            "settlement_time_utc": "2026-12-26T10:15:00+00:00",
+            "generated_at_utc": "2026-12-26T10:10:00+00:00",
+            "feature_asof_utc": "2026-12-26T10:09:58+00:00",
+            "quote_observed_at_utc": "2026-12-26T10:09:59+00:00",
+            "quote_snapshot_observed_at_utc": "2026-12-26T10:09:59+00:00",
+            "quote_snapshot_source": "KALSHI_PUBLIC_ORDERBOOK",
+            "yes_ask_depth": 100,
+            "no_ask_depth": 100,
+            "settlement_outcome": "yes",
+            "settlement_source": "KALSHI_OFFICIAL",
+            "data_source": "CF_BRTI",
+            "yes_ask": 0.55,
+            "no_ask": 0.46,
+            "model_yes_probability": 0.60,
+            "market_midpoint_probability": 0.545,
+            "candidate_side": "yes",
+        }
+        for score in (1, 999):
+            with self.subTest(score=score):
+                row = dict(base, signal_strength_score=score)
+                result = evaluate_observations([row])
+                self.assertEqual(result["qualifying_holdout_trades"], 1)
+
+        for score in (0, 1000, True, 1.0, None):
+            with self.subTest(score=score):
+                row = dict(base, signal_strength_score=score)
+                result = evaluate_observations([row])
+                self.assertEqual(result["qualifying_holdout_trades"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

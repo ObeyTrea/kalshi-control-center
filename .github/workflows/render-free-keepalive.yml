@@ -1,8 +1,11 @@
 name: Keep Render Free Service Awake
 
 on:
+  # Keep the free web service awake every five minutes. The two-minute
+  # offset gives the runner time to wake Render before the :10/:25/:40/:55
+  # CF-BRTI collection slots.
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -52,7 +55,11 @@ jobs:
             --data '{}' \
             "https://kalshi-demo-monitor.onrender.com/api/btc/collect" || true)"
           cat /tmp/btc-collection-recovery.json
-          if [ "$code" != "200" ]; then
+          if [ "$code" = "200" ]; then
+            echo "Authenticated public BTC recovery check completed."
+          elif grep -q '"status": "PREDICTION_UNAVAILABLE"' /tmp/btc-collection-recovery.json && grep -q 'final minute' /tmp/btc-collection-recovery.json; then
+            echo "The scheduled CF-BRTI slot was reached too late for a valid prediction; no record was fabricated. The next scheduled slot will be collected."
+          else
             echo "Public BTC research collection recovery returned HTTP $code." >&2
             exit 1
           fi

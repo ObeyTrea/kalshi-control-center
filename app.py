@@ -834,7 +834,7 @@ async function refresh(){
 }
 $("collect").addEventListener("click",async()=>{$("collect").disabled=true;$("collectResult").textContent="Checking existing collector…";try{const r=await fetch("/api/btc/collect",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});const d=await r.json();$("collectResult").textContent=pretty(d);$("collectResult").className="status "+(r.ok?"ok":"bad");await refresh();}catch(e){$("collectResult").textContent=e.message;$("collectResult").className="status bad";}finally{$("collect").disabled=false;}});
 refresh();setInterval(refresh,60000);
-</script></body></html>""""""
+</script></body></html>"""
         self.send(200, page)
 
     def do_POST(self):

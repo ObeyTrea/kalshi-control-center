@@ -1008,7 +1008,7 @@ if __name__ == "__main__":
 
     # Demo execution remains disabled in this service.
     port = int(os.environ.get("PORT", "10000"))
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()        self.send(200, page)
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
     def do_POST(self):
         if not self.authorized():

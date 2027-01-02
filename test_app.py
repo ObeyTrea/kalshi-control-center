@@ -134,9 +134,17 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
         self.assertIn('self.path == "/api/demo/orders"', handler_source)
         self.assertNotIn("external-api.kalshi.com/trade-api/v2/portfolio/events/orders", handler_source)
         self.assertNotIn("external-api.kalshi.com", handler_source)
-        self.assertIn("real-money trading: disabled.", handler_source)
-        self.assertIn('self.path == "/api/live-readiness"', handler_source)
-        self.assertIn("checklivereadiness", handler_source)
+        # The dashboard is now a research-only monitor, not the retired
+        # account/trading control center. Verify its allowed status reads and
+        # explicit execution boundary instead of requiring stale UI copy.
+        self.assertIn("btc research & collection monitor", handler_source)
+        self.assertIn("/api/btc/storage/status", handler_source)
+        self.assertIn("/api/btc/official-settlements/status", handler_source)
+        self.assertIn("/api/btc/validation/status", handler_source)
+        self.assertIn("/api/paper/status", handler_source)
+        self.assertIn("does not read kalshi account balances", handler_source)
+        self.assertIn("cannot submit or cancel demo or production orders", handler_source)
+        self.assertIn("/api/btc/collect", handler_source)
 
 
 if __name__ == "__main__":

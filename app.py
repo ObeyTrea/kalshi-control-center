@@ -862,19 +862,48 @@ refresh();setInterval(refresh,60000);
                     "execution_allowed": False,
                 })
             if self.path == "/api/btc/collect":
-                # Authenticated watchdog recovery for the independent public
-                # Coinbase/Kraken/Bitstamp/Gemini collector only. This path
-                # cannot read exchange records or submit orders.
+                # Authenticated watchdog recovery for both existing public
+                # research collectors. The CF-BRTI cycle is restricted to the
+                # scheduled :10/:25/:40/:55 window and has its own DB freshness
+                # guard/lock. Neither path reads private account records or
+                # submits exchange orders.
                 from independent_public_btc_collector import (
                     recover_independent_public_btc_collection,
                 )
-                result = recover_independent_public_btc_collection()
-                status = 200 if result.get("status") in (
+                independent_result = recover_independent_public_btc_collection()
+
+                from hourly_observation import (
+                    collect_quarter_hour_cycle,
+                    seconds_since_latest_collection,
+                )
+                slot_age = seconds_since_latest_collection()
+                if slot_age is not None and slot_age <= 300:
+                    cf_brti_result = collect_quarter_hour_cycle(force=False)
+                else:
+                    cf_brti_result = {
+                        "status": "SKIPPED_OUTSIDE_SLOT_WINDOW",
+                        "execution_allowed": False,
+                        "real_orders_sent": False,
+                    }
+
+                independent_ok = independent_result.get("status") in (
                     "SUCCESS", "SKIPPED_RECENT_COLLECTION",
                     "SKIPPED_OUTSIDE_SLOT_WINDOW",
                     "SKIPPED_SLOT_ALREADY_RECORDED",
-                ) else 503
-                return self.json_response(status, result)
+                )
+                cf_brti_ok = cf_brti_result.get("status") in (
+                    "COLLECTION_CYCLE_COMPLETED",
+                    "SKIPPED_RECENT_COLLECTION",
+                    "SKIPPED_OUTSIDE_SLOT_WINDOW",
+                )
+                status = 200 if independent_ok and cf_brti_ok else 503
+                return self.json_response(status, {
+                    "status": "RECOVERY_CHECK_COMPLETED" if status == 200 else "RECOVERY_CHECK_INCOMPLETE",
+                    "independent_public_btc": independent_result,
+                    "cf_brti_validation": cf_brti_result,
+                    "execution_allowed": False,
+                    "real_orders_sent": False,
+                })
             if self.path == "/api/live/orders":
                 outcome = str(data.get("outcome", "")).lower()
                 if outcome not in ("yes", "no"):

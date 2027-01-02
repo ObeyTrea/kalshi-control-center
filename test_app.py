@@ -147,5 +147,59 @@ class KalshiReadOnlyMonitorTests(unittest.TestCase):
         self.assertIn("/api/btc/collect", handler_source)
 
 
+    @patch("hourly_observation.collect_quarter_hour_cycle", return_value={
+        "status": "COLLECTION_CYCLE_COMPLETED",
+        "execution_allowed": False,
+        "real_orders_sent": False,
+    })
+    @patch("hourly_observation.seconds_since_latest_collection", return_value=45)
+    @patch("independent_public_btc_collector.recover_independent_public_btc_collection", return_value={
+        "status": "SUCCESS",
+        "execution_allowed": False,
+        "real_orders_sent": False,
+    })
+    def test_watchdog_recovers_both_public_research_collectors(self, independent, slot_age, cf_cycle):
+        handler = app.Handler.__new__(app.Handler)
+        handler.path = "/api/btc/collect"
+        handler.authorized = Mock(return_value=True)
+        handler.rate_ok = Mock(return_value=True)
+        handler.read_json = Mock(return_value={})
+        handler.json_response = Mock()
+
+        handler.do_POST()
+
+        independent.assert_called_once_with()
+        slot_age.assert_called_once_with()
+        cf_cycle.assert_called_once_with(force=False)
+        handler.json_response.assert_called_once()
+        status, payload = handler.json_response.call_args.args
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["status"], "RECOVERY_CHECK_COMPLETED")
+        self.assertFalse(payload["execution_allowed"])
+        self.assertFalse(payload["real_orders_sent"])
+
+    @patch("hourly_observation.collect_quarter_hour_cycle")
+    @patch("hourly_observation.seconds_since_latest_collection", return_value=420)
+    @patch("independent_public_btc_collector.recover_independent_public_btc_collection", return_value={
+        "status": "SUCCESS",
+        "execution_allowed": False,
+        "real_orders_sent": False,
+    })
+    def test_watchdog_does_not_run_cf_brti_outside_scheduled_slot_window(self, independent, slot_age, cf_cycle):
+        handler = app.Handler.__new__(app.Handler)
+        handler.path = "/api/btc/collect"
+        handler.authorized = Mock(return_value=True)
+        handler.rate_ok = Mock(return_value=True)
+        handler.read_json = Mock(return_value={})
+        handler.json_response = Mock()
+
+        handler.do_POST()
+
+        cf_cycle.assert_not_called()
+        status, payload = handler.json_response.call_args.args
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["cf_brti_validation"]["status"], "SKIPPED_OUTSIDE_SLOT_WINDOW")
+
+
 if __name__ == "__main__":
     unittest.main()

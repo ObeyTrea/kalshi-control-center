@@ -1,7 +1,9 @@
-"""Read-only Production order/fill/settlement reconciliation and restart recovery.
+"""Read-only reconciliation of this bot's own Production orders.
 
-This module never submits or cancels orders. It only reads Kalshi state and
-updates the local durable reservation ledger.
+Only order-detail requests using a previously persisted exchange order ID and
+fill requests filtered by that exact order ID are permitted. Ticker-wide
+account order/fill listings are deliberately not used. Reservations without an
+exchange order ID remain unknown and charged rather than widening account access.
 """
 from __future__ import annotations
 
@@ -39,19 +41,25 @@ def _cursor(payload):
     return value
 
 
-def _fetch_ticker_pages(private_get, endpoint, collection_key, ticker, max_pages=50):
+def _fetch_order_fills(private_get, order_id, max_pages=50):
+    """Fetch fills for exactly one bot-owned exchange order; never list ticker fills."""
+    if not isinstance(order_id, str) or not order_id:
+        raise ValueError("A verified exchange order ID is required for fill reconciliation")
     cursor = None
     seen = set()
     rows = []
     for _ in range(max_pages):
-        params = {"ticker": ticker, "limit": 100}
+        params = {"order_id": order_id, "limit": 100}
         if cursor:
             if cursor in seen:
                 raise RuntimeError("Kalshi repeated a pagination cursor during reconciliation")
             seen.add(cursor)
             params["cursor"] = cursor
-        payload = private_get(endpoint + "?" + urlencode(params))
-        rows.extend(_collection(payload, collection_key))
+        payload = private_get("/portfolio/fills?" + urlencode(params))
+        page = _collection(payload, "fills")
+        if any(str(fill.get("order_id") or "") != order_id for fill in page):
+            raise RuntimeError("Kalshi returned a fill outside the requested order ID")
+        rows.extend(page)
         cursor = _cursor(payload)
         if not cursor:
             return rows
@@ -186,11 +194,10 @@ def _find_order(private_get, reservation):
                     or str(order.get("ticker") or order.get("market_ticker") or "") != ticker):
                 raise RuntimeError("Kalshi order detail identity mismatch during reconciliation")
             return order
-    orders = _fetch_ticker_pages(private_get, "/portfolio/orders", "orders", ticker)
-    matches = [order for order in orders
-               if str(order.get("client_order_id") or "") == client_id
-               and str(order.get("ticker") or order.get("market_ticker") or "") == ticker]
-    return matches[0] if len(matches) == 1 else None
+    # A reservation without an exchange order ID cannot be recovered by
+    # listing every order for its ticker: that would expose unrelated account
+    # orders. Keep it unresolved and charged until a scoped identifier exists.
+    return None
 
 
 def run_production_reconciliation(private_get, ledger, market_get=None):
@@ -224,7 +231,7 @@ def run_production_reconciliation(private_get, ledger, market_get=None):
                 }
             else:
                 ticker = str(reservation.get("ticker") or "")
-                fills = _fetch_ticker_pages(private_get, "/portfolio/fills", "fills", ticker)
+                fills = _fetch_order_fills(private_get, str(order.get("order_id") or ""))
                 market = get_market("/markets/" + quote(ticker, safe=""))
                 update = reconcile_reservation(reservation, order, fills, market)
             ledger.mark_outcome(

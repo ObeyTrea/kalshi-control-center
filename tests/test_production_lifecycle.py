@@ -71,7 +71,7 @@ class ProductionLifecycleTests(unittest.TestCase):
         self.assertEqual(update["response_json"]["reconciliation"]["status"], "identity_mismatch")
 
     def test_restart_recovery_matches_client_order_id_and_persists(self):
-        candidate = reservation()
+        candidate = dict(reservation(), exchange_order_id="kalshi-order-001")
         updates = []
         calls = []
 
@@ -83,9 +83,10 @@ class ProductionLifecycleTests(unittest.TestCase):
 
         def private_get(path):
             calls.append(path)
-            if path.startswith("/portfolio/orders?"):
-                return {"orders": [order()], "cursor": None}
+            if path == "/portfolio/orders/kalshi-order-001":
+                return {"order": order()}
             if path.startswith("/portfolio/fills?"):
+                self.assertIn("order_id=kalshi-order-001", path)
                 return {"fills": [{
                     "order_id": "kalshi-order-001", "ticker": TICKER,
                     "count_fp": "1.00"
@@ -123,9 +124,7 @@ class ProductionLifecycleTests(unittest.TestCase):
                 updates.append(args)
 
         def private_get(path):
-            if path.startswith("/portfolio/orders?"):
-                return {"orders": [], "cursor": None}
-            raise AssertionError("fills or market must not be queried without a matched order")
+            raise AssertionError("no account-wide lookup is permitted without a persisted exchange order ID")
 
         result = run_production_reconciliation(private_get, Ledger())
         self.assertEqual(result["states"]["unknown"], 1)
@@ -147,7 +146,7 @@ class ProductionLifecycleTests(unittest.TestCase):
             _find_order(private_get, candidate)
         self.assertEqual(calls, ["/portfolio/orders/kalshi-order-001"])
 
-    def test_direct_order_lookup_404_falls_back_to_client_order_history(self):
+    def test_direct_order_lookup_404_does_not_fall_back_to_account_history(self):
         candidate = dict(reservation(), exchange_order_id="kalshi-order-001")
         calls = []
 
@@ -158,13 +157,11 @@ class ProductionLifecycleTests(unittest.TestCase):
             calls.append(path)
             if path == "/portfolio/orders/kalshi-order-001":
                 raise NotFound("not found")
-            if path.startswith("/portfolio/orders?"):
-                return {"orders": [order()], "cursor": None}
-            raise AssertionError("unexpected request: " + path)
+            raise AssertionError("account-wide fallback is forbidden: " + path)
 
         found = _find_order(private_get, candidate)
-        self.assertEqual(found["order_id"], "kalshi-order-001")
-        self.assertEqual(len(calls), 2)
+        self.assertIsNone(found)
+        self.assertEqual(calls, ["/portfolio/orders/kalshi-order-001"])
 
     def test_fill_with_missing_or_wrong_market_identity_fails_closed(self):
         update = reconcile_reservation(

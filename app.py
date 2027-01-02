@@ -529,6 +529,29 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         return False
 
+    def do_HEAD(self):
+        # Render and HTTP clients may probe the root with HEAD. Return headers
+        # without exposing page content or producing BaseHTTPRequestHandler's
+        # default 501 response.
+        if self.path == "/healthz":
+            body = json.dumps({"status": "ok"}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        if self.path in ("/", "/index.html"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         if self.path != "/healthz" and not self.authorized():
             return
@@ -764,161 +787,228 @@ class Handler(BaseHTTPRequestHandler):
         page = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self';">
-<title>Kalshi Control Center</title>
+<title>BTC Research & Collection Monitor</title>
 <style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{font:15px system-ui,sans-serif;max-width:1160px;margin:26px auto;padding:0 14px;background:#0b1119;color:#eef2f7}
-.card{background:#141f2c;border:1px solid #2c3c50;border-radius:14px;padding:16px;margin:14px 0;overflow:auto}
-.tag{display:inline-block;padding:5px 10px;border-radius:8px;background:#194d3b;color:#b9f5d9;font-size:12px;font-weight:700}
-.warn{background:#5a3b16;color:#ffe0a6}.muted,small{color:#aab7c6}h1{font-size:27px;margin-bottom:6px}h2{font-size:19px;margin-top:0}
-table{width:100%;border-collapse:collapse;min-width:780px}td,th{padding:10px 8px;border-bottom:1px solid #2c3c50;text-align:left;vertical-align:top}th{color:#9eb0c4;font-size:12px}
-input,select,button{font:inherit;padding:10px;border-radius:9px;border:1px solid #40536b;background:#0d1621;color:#fff}
-button{background:#2864dc;border:0;font-weight:650;cursor:pointer}button:disabled{opacity:.5}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{background:#0d1621;padding:12px;border-radius:10px}.metric b{display:block;font-size:20px;margin-top:4px}
-form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}label{display:grid;gap:5px;font-size:12px;color:#b6c4d4}code{overflow-wrap:anywhere}
-.ok{color:#9ce7bf}.bad{color:#ffc18c}.status{min-height:22px;margin-top:8px}
-.sidePick{display:block;width:100%;margin-top:10px;background:#26384d;border:1px solid #49617e}
-.sidePick.selected{background:#174c38;border:1px solid #3bb982}
-.tradeMode{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #2c3c50;margin-top:16px;padding-top:14px}
-.tradeMode p{margin:4px 0}.switchWrap{position:relative;display:inline-block;width:52px;height:29px}
-.switchWrap input{opacity:0;width:0;height:0}
-.switch{position:absolute;inset:0;border-radius:20px;background:#465366;opacity:.65}
-.switch:before{content:"";position:absolute;width:21px;height:21px;left:4px;top:4px;background:#d8e0ea;border-radius:50%}
-.switchWrap input:checked+.switch{background:#28764f}
-.switchWrap input:checked+.switch:before{transform:translateX(23px)}
-
-@media(max-width:600px){body{margin:14px auto}.card{padding:12px}h1{font-size:23px}form>*{flex:1 1 120px}}
+:root{color-scheme:dark}*{box-sizing:border-box}body{font:15px system-ui,sans-serif;max-width:1050px;margin:28px auto;padding:0 16px;background:#0b1119;color:#eef2f7}
+h1{font-size:27px;margin-bottom:6px}.muted,small{color:#aab7c6}.card{background:#141f2c;border:1px solid #2c3c50;border-radius:14px;padding:16px;margin:14px 0;overflow:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.metric{background:#0d1621;padding:12px;border-radius:10px;min-height:100px}
+button{font:inherit;padding:10px 14px;border-radius:9px;border:0;background:#2864dc;color:#fff;font-weight:650;cursor:pointer}button:disabled{opacity:.5}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:#d6e0ed;max-height:380px;overflow:auto}
+.status{font-weight:650}.ok{color:#9ce7bf}.bad{color:#ffc18c}
+@media(max-width:600px){body{margin:14px auto}.card{padding:12px}h1{font-size:23px}}
 </style></head><body>
-<h1>Kalshi Control Center</h1>
-<p class="muted">Kalshi Production market data · read-only Production account · paper validation ledger</p>
-<div class="card"><span class="tag">LIVE PUBLIC MARKET DATA</span>
-<p id="feed">Connecting to Kalshi…</p>
-<p><strong>real-money trading: disabled.</strong> Production market data is live, but this app does not submit real-money orders. The separately labeled Demo sandbox uses mock funds only.</p>
-<p class="muted">Public market reads require no API key. Signals below describe observable spread/liquidity only; they are not forecasts or trade recommendations.</p></div>
-<div class="card"><h2>Optional Kalshi Demo sandbox · separate from Production markets</h2><p id="demoStatus" class="muted">Checking Demo credentials…</p><div class="grid"><div class="metric">Demo balance<b id="demoBalance">—</b></div><div class="metric">Demo positions<b id="demoPositions">—</b></div></div><p class="muted">Uses only KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY with Kalshi Demo hosts. No Production credentials or orders are used by this connection.</p><p id="demoFeed" class="muted">Demo market feed will be checked separately.</p></div>
-<div class="card"><h2>Optional Demo order ticket · DEMO ONLY (mock funds, not your Production account)</h2><p class="muted">Uses Kalshi Demo funds only. One contract maximum per order; immediate-or-cancel. Confirm you are testing in Demo before submitting.</p><form id="demoOrder"><label>Demo market ticker<input id="demoTicker" required maxlength="100" placeholder="Paste a ticker from Demo markets"></label><label>Outcome<select id="demoOutcome"><option value="yes">Buy YES</option><option value="no">Buy NO</option></select></label><label>Limit price (¢)<input id="demoPrice" type="number" min="1" max="99" value="10" required></label><button type="submit">Submit Demo test order</button></form><p id="demoOrderMsg" class="status muted">No Demo order submitted.</p><h3>Demo order history</h3><button id="refreshDemoOrders" type="button">Refresh Demo orders</button><div id="demoOrders" class="muted">Load Demo orders after authentication.</div></div>
-<div class="card"><h2>Kalshi Production account · live connection (READ-ONLY)</h2><p id="accountStatus" class="muted">Checking configuration…</p><div class="grid"><div class="metric">Available balance<b id="accountBalance">—</b></div><div class="metric">Open positions<b id="accountPositions">—</b></div></div><p class="muted">This authenticated Production connection reads balance, positions, recent orders, and recent fills (up to three pages of 100 per collection). It cannot place, cancel, or modify orders. A next cursor means older recent-history pages remain; this is not a lifetime archive.</p><h3>Secure private-key file checklist</h3><ol><li>In Render, open this service → Environment → Secret Files.</li><li>Add the original Production private key file. Do not paste its contents into this app, ChatGPT, GitHub, or a normal environment variable.</li><li>Set the Secret File filename to <code>kalshi_production_private_key.pem</code>.</li><li>Its mounted path must be <code>/etc/secrets/kalshi_production_private_key.pem</code>. The app is configured to check that exact path.</li><li>Keep <code>KALSHI_API_KEY_ID</code> set to the matching Production API Key ID. Save and redeploy, then refresh this page.</li></ol><p id="keySetup" class="status muted">Checking private-key file…</p><p class="muted">The app checks file presence and PEM format without displaying or transmitting the key. A successful format check is not proof that the key matches; the read-only account test below must succeed. Render Secret Files are managed in Render, not uploaded through this page.</p></div>
-<div class="card"><h2>Paper risk controls</h2><div class="grid">
-<div class="metric">Max all-in cost per paper trade<b>$1,000.00</b></div>
-<div class="metric">Daily paper-loss limit<b>$100.00</b></div>
-<div class="metric">Open paper positions<b id="open">—</b></div>
-<div class="metric">Today's worst-case P/L<b id="worst">—</b></div>
-</div><p id="paperLifecycle" class="muted">Paper lifecycle counts loading…</p><p class="muted">Worst-case P/L includes realized results plus the full cost at risk in today's unsettled paper positions.</p></div>
-<div class="card"><h2>Bitcoin · 15-minute Production market</h2>
-<p id="btcMarketTitle" class="muted">Loading current Kalshi BTC market…</p>
+<h1>BTC Research & Collection Monitor</h1>
+<p class="muted">Existing independent public BTC collector · CF-BRTI research observations · official KXBTC15M settlement labels · Neon research ledger.</p>
+<div class="card"><b>Operating boundary</b><p class="muted">This dashboard reports persisted research and paper-ledger status only. It does not read Kalshi account balances, positions, broad order/fill history, or live order books; it cannot submit or cancel Demo or Production orders. The independent public BTC median remains separate from CF-BRTI and official settlement values.</p></div>
 <div class="grid">
-<div class="metric">YES · buy price<b id="btcYesAsk">—</b><small id="btcYesBidLabel">Bid —</small><button id="selectYes" type="button" class="sidePick">Select YES</button></div>
-<div class="metric">NO · buy price<b id="btcNoAsk">—</b><small id="btcNoBidLabel">Bid —</small><button id="selectNo" type="button" class="sidePick">Select NO</button></div>
+ <div class="metric"><b>Research storage</b><p id="storage" class="status">Loading…</p><small id="storageDetail"></small></div>
+ <div class="metric"><b>Official settlement archive</b><p id="settlements" class="status">Loading…</p><small id="settlementDetail"></small></div>
+ <div class="metric"><b>Model validation</b><p id="validation" class="status">Loading…</p><small id="validationDetail"></small></div>
 </div>
-<p id="btcSelection" class="status muted">Choose YES or NO to inspect the side. No order will be sent.</p>
-<div class="tradeMode"><div><b>Real-money trading</b><p class="muted">Live order switch · currently locked</p></div><label class="switchWrap"><input id="liveMode" type="checkbox" disabled><span class="switch"></span></label></div>
-<p id="liveLock" class="status bad">LOCKED · Production account verification, durable risk ledger, and live order reconciliation are not complete.</p><button id="checkLiveReadiness" type="button">Run Production readiness check</button>
-<p id="liveReadinessDetails" class="muted">Read-only check. It will never submit an order or unlock live trading.</p>
-<p id="btcPrediction" class="muted">Running prediction test…</p>
-<p id="btcPredictionDetails" class="muted">Independent Coinbase spot signal only; it is not the Kalshi settlement benchmark and cannot authorize an order.</p>
-</div>\n<div class="card"><h2>Open Kalshi Production markets</h2><table><thead><tr><th>Market</th><th>YES bid</th><th>YES ask</th><th>Last</th><th>Volume</th><th>Observation</th></tr></thead><tbody id="markets"><tr><td colspan="6">Loading…</td></tr></tbody></table>
-<p><small>Reloads every 60 seconds. REST market data can be briefly delayed; it is not an executable quote.</small></p></div>
-<div class="card"><h2>Record a paper trade</h2>
-<p class="muted">This only writes to the app's paper ledger. It never submits a Kalshi order. Enter a real ticker copied from the market list.</p>
-<form id="trade"><label>Market ticker<input id="ticker" required maxlength="100" placeholder="e.g. ticker from list"></label>
-<label>Side<select id="side"><option value="yes">YES</option><option value="no">NO</option></select></label>
-<label>Price (¢)<input id="price" type="number" min="1" max="99" step="1" value="10" required></label>
-<label>Quantity<input id="qty" type="number" min="1" max="50" step="1" value="1" required></label>
-<button type="submit">Record paper trade</button></form><div id="tradeMsg" class="status muted"></div></div>
-<div class="card"><h2>Settle a paper position</h2>
-<p class="muted">Only settle after the market outcome is independently confirmed. This is a manual ledger action, not an automatic Kalshi settlement check.</p>
-<form id="settle"><label>Market ticker<input id="settleTicker" required maxlength="100"></label>
-<label>Actual outcome<select id="outcome"><option value="yes">YES won</option><option value="no">NO won</option></select></label>
-<button type="submit">Settle paper position</button></form><div id="settleMsg" class="status muted"></div></div>
-<div class="card"><h2>Paper trade history</h2><table><thead><tr><th>Ticker</th><th>Side</th><th>Price</th><th>Qty</th><th>Cost</th><th>State</th><th>P/L</th></tr></thead><tbody id="history"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
-<div class="card"><small>Safety: no real-money order endpoint, no live trading switch, and no private key stored in this app. Paper ledger data is stored in the service filesystem; on Render's free instance it may reset when the service restarts or redeploys. Durable history requires persistent storage.</small></div>
+<div class="card"><h2>Current validation gates</h2><pre id="gates">Loading…</pre></div>
+<div class="card"><h2>Collection recovery</h2><p class="muted">Runs only the existing current-slot public BTC collection recovery guard. It will not replay historical slots, query Kalshi accounts, or submit orders.</p><button id="collect">Check / recover current collection slot</button><p id="collectResult" class="status muted">No recovery requested.</p></div>
+<div class="card"><h2>Paper lifecycle ledger</h2><p id="paper" class="status">Loading…</p><pre id="paperDetail"></pre></div>
+<div class="card"><h2>Latest service snapshots</h2><pre id="raw">Loading…</pre></div>
+<p class="muted">Execution remains fail-closed. Research validation is not authorization for live trading.</p>
 <script>
 const $=id=>document.getElementById(id);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const cents=n=>(Number(n)/100).toLocaleString(undefined,{style:'currency',currency:'USD'});
-async function loadDemo(){try{const r=await fetch("/api/demo/status");const d=await r.json();$("demoStatus").textContent=d.key_type?"Detected key type: "+d.key_type+" · "+d.message:d.message;if(!d.authenticated){$("demoBalance").textContent="Not connected";$("demoPositions").textContent="—";}else{const b=d.balance||{};const v=b.balance_dollars??(b.balance!=null?(Number(b.balance)/100).toFixed(2):null);$("demoBalance").textContent=v==null?"—":"$"+Number(v).toFixed(2);$("demoPositions").textContent=Array.isArray(d.positions)?d.positions.length:"—";}const mr=await fetch("/api/demo/markets");if(!mr.ok)throw Error();const md=await mr.json();$("demoFeed").textContent="Demo public feed connected · "+md.markets.length+" open Demo markets.";}catch(e){$("demoFeed").textContent="Demo market feed unavailable; check Render logs.";}}
-async function loadDemoOrders(){
- try{const r=await fetch('/api/demo/orders');const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order history unavailable');const orders=d.orders||[];$('demoOrders').innerHTML=orders.map(o=>'<div class="metric"><b>'+esc(o.ticker||'')+'</b><small> '+esc(o.side||o.outcome_side||'')+' · '+esc(o.status||'')+' · filled '+esc(o.fill_count_fp??o.fill_count??'0')+' / remaining '+esc(o.remaining_count_fp??o.remaining_count??'0')+'</small>'+(o.order_id?'<button type="button" data-cancel="'+esc(o.order_id)+'" data-ticker="'+esc(o.ticker||'')+'">Cancel Demo order</button>':'')+'</div>').join('')||'No Demo orders returned.';$('demoOrders').querySelectorAll('[data-cancel]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Cancel this Demo order?'))return;const cr=await fetch('/api/demo/orders/'+encodeURIComponent(b.dataset.cancel)+'?market_ticker='+encodeURIComponent(b.dataset.ticker),{method:'DELETE'});const cd=await cr.json();if(!cr.ok){$('demoOrderMsg').textContent=cd.error||'Cancel failed';return;}$('demoOrderMsg').textContent='Demo cancel request accepted.';await loadDemoOrders();}));}
- catch(e){$('demoOrders').textContent='Demo order history unavailable. Check Demo key permissions.';}
+const pretty=x=>JSON.stringify(x,null,2);
+async function get(path){const r=await fetch(path,{cache:"no-store"});const d=await r.json();if(!r.ok)throw Error(d.error||path+" returned HTTP "+r.status);return d;}
+async function refresh(){
+ const names=["storage","settlements","validation","paper"];
+ const paths=["/api/btc/storage/status","/api/btc/official-settlements/status","/api/btc/validation/status","/api/paper/status"];
+ const results=await Promise.all(paths.map(async p=>{try{return await get(p)}catch(e){return {status:"UNAVAILABLE",error:e.message}}}));
+ const [s,o,v,p]=results;
+ $("storage").textContent=s.status|| (s.connected?"CONNECTED":"UNKNOWN");
+ $("storage").className="status "+(s.connected===false||s.status==="UNAVAILABLE"?"bad":"ok");
+ $("storageDetail").textContent="Existing Neon research store; no schema changes.";
+ $("settlements").textContent=(o.status||"UNKNOWN")+" · "+(o.official_settlements??"—")+" records";
+ $("settlementDetail").textContent=o.last_settlement_utc?"Latest: "+o.last_settlement_utc:"Existing archive status; no account history read.";
+ $("validation").textContent=v.status||"UNKNOWN";
+ $("validation").className="status "+(v.status==="PASS"?"ok":"bad");
+ $("validationDetail").textContent="Holdout markets: "+(v.holdout_markets??"—")+" · qualifying trades: "+(v.qualifying_holdout_trades??"—")+" · net P&L: "+(v.fee_and_slippage_adjusted_pnl_cents??"—")+" cents";
+ $("gates").textContent=pretty(v.validation_gates||v);
+ $("paper").textContent=(p.paper_lifecycle?.status||"PAPER LEDGER")+" · "+(p.paper_lifecycle?.fill_records??"—")+" fills · "+(p.paper_lifecycle?.filled_contracts??"—")+" contracts";
+ $("paperDetail").textContent=pretty(p.paper_lifecycle||p);
+ $("raw").textContent=pretty({storage:s,official_settlements:o,validation:v});
 }
-$('demoOrder').addEventListener('submit',async e=>{e.preventDefault();const msg=$('demoOrderMsg');msg.textContent='Submitting Demo-only order…';try{const r=await fetch('/api/demo/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('demoTicker').value,outcome:$('demoOutcome').value,price_cents:Number($('demoPrice').value),count:1})});const d=await r.json();if(!r.ok)throw Error(d.error||'Demo order rejected');msg.textContent='Demo order request accepted. Review fill and remaining quantity below.';msg.className='status ok';await loadDemoOrders();}catch(err){msg.textContent=err.message;msg.className='status bad';}});
-$('refreshDemoOrders').addEventListener('click',loadDemoOrders);
-async function loadAccount(){
- try{
-  const r=await fetch('/api/account/status');const d=await r.json();
-  $('accountStatus').textContent=d.message;
-  const s=d.setup||{};
-  $('keySetup').textContent='Key ID: '+(s.key_id_present?'present':'missing')+' · File: '+(s.key_file_present?'present':'missing')+' · PEM format: '+(s.key_format_valid?'valid':'not verified')+' · Source: '+(s.key_source||'unknown')+(s.expected_path?' · Expected path: '+s.expected_path:'');
-  $('keySetup').className='status '+(s.ready_to_test?'ok':'bad');
-  if(!d.authenticated){$('accountBalance').textContent='Not connected';$('accountPositions').textContent='—';return;}
-  const bal=d.balance||{};
-  const val=bal.balance_dollars??(bal.balance!=null?(Number(bal.balance)/100).toFixed(2):null);
-  $('accountBalance').textContent=val==null?'—':'$'+Number(val).toFixed(2);
-  const summary=d.read_summary||{};
-  $('accountPositions').textContent=Array.isArray(d.positions)?d.positions.length:'—';
-  $('accountStatus').textContent=d.message+' · positions '+(summary.positions_count??'—')+' · recent orders '+(summary.orders_count??'—')+' · recent fills '+(summary.fills_count??'—')+(summary.orders_truncated||summary.fills_truncated?' · history page limit reached':'');
- }catch(e){$('accountStatus').textContent='Could not check Kalshi account connection.';}
-}
-async function loadLiveReadiness(){
- try{
-  const r=await fetch('/api/live-readiness');const d=await r.json();
-  const blockers=d.blockers||[];
-  $('liveReadinessDetails').textContent=d.ready_for_live_trading
-   ? 'Pre-release checks passed. Live execution remains controlled by the separate live switch, auto switch, and emergency stop.'
-   : 'NOT READY · '+blockers.join(' · ');
-  $('liveReadinessDetails').className='status '+(d.ready_for_live_trading?'ok':'bad');
- }catch(e){
-  $('liveReadinessDetails').textContent='Readiness check unavailable. Live trading remains disabled.';
-  $('liveReadinessDetails').className='status bad';
- }
-}
-$('checkLiveReadiness').addEventListener('click',loadLiveReadiness);
-async function loadMarkets(){
- try{
-  const r=await fetch('/api/markets');if(!r.ok)throw Error();const d=await r.json();
-  $('feed').textContent='Connected to Kalshi production public market data · '+d.markets.length+' open markets.';
-  $('markets').innerHTML=d.markets.map(m=>'<tr><td><b>'+esc(m.title)+'</b><br><small><code>'+esc(m.ticker)+'</code></small></td><td>'+esc(m.yes_bid)+'</td><td>'+esc(m.yes_ask)+'</td><td>'+esc(m.last)+'</td><td>'+esc(m.volume)+'</td><td><b>'+esc(m.signal)+'</b><br><small>'+esc(m.reason)+'</small></td></tr>').join('')||'<tr><td colspan="6">No open markets returned.</td></tr>';
- }catch(e){$('feed').textContent='Market feed unavailable. Refresh shortly or check service logs.';$('markets').innerHTML='<tr><td colspan="6">Unable to load public markets.</td></tr>';}
-}
-let btcSide=null;
-function chooseBtcSide(side){
- btcSide=side;
- $("selectYes").classList.toggle("selected",side==="yes");
- $("selectNo").classList.toggle("selected",side==="no");
- const price=side==="yes"?$("btcYesAsk").textContent:$("btcNoAsk").textContent;
- $("btcSelection").textContent="Selected "+side.toUpperCase()+" · indicative buy price "+price+". Live order placement is locked; no funds will be used.";
-}
-$("selectYes").addEventListener("click",()=>chooseBtcSide("yes"));
-$("selectNo").addEventListener("click",()=>chooseBtcSide("no"));
-async function loadBtcPrediction(){
- try{const r=await fetch("/api/btc/independent-prediction");const d=await r.json();if(!r.ok)throw Error(d.error||"Prediction unavailable");
- $("btcMarketTitle").textContent=d.market_title+" · "+d.market_ticker;
- $("btcYesAsk").textContent=(Number(d.yes_ask)*100).toFixed(1)+"¢";
- $("btcNoAsk").textContent=(Number(d.no_ask)*100).toFixed(1)+"¢";
- $("btcYesBidLabel").textContent="Bid "+(Number(d.yes_bid)*100).toFixed(1)+"¢";
- $("btcNoBidLabel").textContent="Bid "+(Number(d.no_bid)*100).toFixed(1)+"¢";
- if(btcSide)chooseBtcSide(btcSide);
- $("btcPrediction").textContent=d.directional_bias+" · independent directional score "+Number(d.directional_score).toFixed(2)+" · NOT VALIDATED";
- $("btcPredictionDetails").textContent=d.seconds_left+"s left · target $"+Number(d.target_price_usd).toLocaleString()+" · Coinbase BTC-USD $"+Number(d.features.spot_usd).toLocaleString()+". "+d.warning+" No order is eligible.";
- }catch(e){$("btcMarketTitle").textContent="BTC market unavailable";$("btcPrediction").textContent="TEST NOT AVAILABLE: "+e.message;$("btcPredictionDetails").textContent="No trade was submitted.";}
-}\nasync function loadPaper(){
- const r=await fetch('/api/paper/status');const d=await r.json();
- $('open').textContent=d.open_positions;$('worst').textContent=cents(d.daily_worst_case_pnl_cents);
- const lc=d.paper_lifecycle||{}, counts=lc.orders_by_status||{};
- $('paperLifecycle').textContent='Signals: '+(lc.signal_observations??0)+' · Paper orders: '+(lc.submitted_paper_orders??0)+' · Pending: '+(counts.PENDING??0)+' · Partial: '+(counts.PARTIALLY_FILLED??0)+' · Filled: '+(lc.fully_filled_trades??0)+' · Rejected: '+(counts.REJECTED??0)+' · Expired: '+(counts.EXPIRED??0)+' · Settled: '+(counts.SETTLED??0);
- $('history').innerHTML=d.history.map(t=>'<tr><td><code>'+esc(t.ticker)+'</code></td><td>'+esc(t.side.toUpperCase())+'</td><td>'+t.price_cents+'¢</td><td>'+t.quantity+'</td><td>'+cents(t.cost_cents)+'</td><td>'+(t.settled?'Settled':'Open')+'</td><td>'+(t.settled?cents(t.pnl_cents):'—')+'</td></tr>').join('')||'<tr><td colspan="7">No paper trades recorded.</td></tr>';
-}
-$('trade').addEventListener('submit',async e=>{e.preventDefault();const msg=$('tradeMsg');msg.textContent='Saving…';
- try{const r=await fetch('/api/paper/place',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('ticker').value,side:$('side').value,price_cents:Number($('price').value),quantity:Number($('qty').value)})});const d=await r.json();if(!r.ok)throw Error(d.error||'Trade rejected');msg.textContent='Paper trade recorded. Cost: '+cents(d.cost_cents)+'. No Kalshi order was sent.';msg.className='status ok';await loadPaper();}
- catch(err){msg.textContent=err.message;msg.className='status bad';}
-});
-$('settle').addEventListener('submit',async e=>{e.preventDefault();const msg=$('settleMsg');msg.textContent='Settling…';
- try{const r=await fetch('/api/paper/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:$('settleTicker').value,outcome:$('outcome').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Settlement rejected');msg.textContent='Paper result recorded. P/L: '+cents(d.pnl_cents)+'.';msg.className='status ok';await loadPaper();}
- catch(err){msg.textContent=err.message;msg.className='status bad';}
-});
-async function refresh(){await Promise.all([loadMarkets(),loadPaper(),loadAccount(),loadDemo(),loadDemoOrders(),loadBtcPrediction()]);}
+$("collect").addEventListener("click",async()=>{$("collect").disabled=true;$("collectResult").textContent="Checking existing collector…";try{const r=await fetch("/api/btc/collect",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});const d=await r.json();$("collectResult").textContent=pretty(d);$("collectResult").className="status "+(r.ok?"ok":"bad");await refresh();}catch(e){$("collectResult").textContent=e.message;$("collectResult").className="status bad";}finally{$("collect").disabled=false;}});
 refresh();setInterval(refresh,60000);
-</script></body></html>"""
+</script></body></html>""""""
         self.send(200, page)
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        if not self.rate_ok():
+            return self.json_response(429, {"error":"Too many requests; wait one minute"})
+        try:
+            data = self.read_json()
+            if self.path in ("/api/live/orders",
+                             "/api/demo/auto-trade/run", "/api/demo/orders"):
+                return self.json_response(423, {
+                    "error": "Exchange collection and order submission are disabled; this service only runs the independent public BTC collector.",
+                    "orders_submitted": False,
+                    "execution_allowed": False,
+                })
+            if self.path == "/api/btc/collect":
+                # Authenticated watchdog recovery for the independent public
+                # Coinbase/Kraken/Bitstamp/Gemini collector only. This path
+                # cannot read exchange records or submit orders.
+                from independent_public_btc_collector import (
+                    recover_independent_public_btc_collection,
+                )
+                result = recover_independent_public_btc_collection()
+                status = 200 if result.get("status") in (
+                    "SUCCESS", "SKIPPED_RECENT_COLLECTION",
+                    "SKIPPED_OUTSIDE_SLOT_WINDOW",
+                    "SKIPPED_SLOT_ALREADY_RECORDED",
+                ) else 503
+                return self.json_response(status, result)
+            if self.path == "/api/live/orders":
+                outcome = str(data.get("outcome", "")).lower()
+                if outcome not in ("yes", "no"):
+                    return self.json_response(400, {"error": "Outcome must be yes or no."})
+                readiness = manual_live_order_authorization_snapshot()
+                if not readiness.get("execution_allowed", False):
+                    return self.json_response(423, {
+                        "error": "Live order submission is locked by the shared readiness gate.",
+                        "execution_allowed": False,
+                        "orders_submitted": False,
+                        "blockers": readiness.get("blockers", []),
+                    })
+                # The client is constructed only after every shared gate passes.
+                client = KalshiLiveOrderClient()
+                args = (data.get("ticker"), data.get("price_cents"), data.get("count", "1.00"))
+                if outcome == "yes":
+                    result = client.place_yes_bid(*args, client_order_id=data.get("client_order_id"))
+                else:
+                    result = client.place_no_bid(*args, client_order_id=data.get("client_order_id"))
+                return self.json_response(201, {"environment": "production", "order": result})
+            if self.path == "/api/demo/auto-trade/run":
+                result = run_demo_prediction_order()
+                status = 201 if result.get("status") == "submitted_demo" else 200
+                return self.json_response(status, result)
+            if self.path == "/api/demo/orders":
+                result = KalshiDemoClient().create_order(
+                    data.get("ticker"), data.get("outcome"),
+                    data.get("price_cents"), data.get("count", 1)
+                )
+                return self.json_response(201, {"environment": "demo", "real_money": False, "order": result})
+            if self.path == "/api/paper/place":
+                return self.json_response(409, {
+                    "error": "Manual paper entries are disabled. A paper fill must be created from a timestamped, ticker-matched Kalshi executable ask/depth snapshot.",
+                    "execution_allowed": False,
+                    "real_order_sent": False,
+                })
+            if self.path == "/api/paper/settle":
+                return self.json_response(409, {
+                    "error": "Manual settlement is disabled. Paper P&L is updated only from the official Kalshi settlement archive.",
+                    "execution_allowed": False,
+                    "real_order_sent": False,
+                })
+            return self.json_response(404, {"error":"Not found"})
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            return self.json_response(400, {"error":str(exc)})
+        except Exception as exc:
+            print("paper_action_error", type(exc).__name__, str(exc)[:250])
+            return self.json_response(500, {"error":"Paper ledger operation failed"})
+
+    def do_DELETE(self):
+        if not self.authorized():
+            return
+        if not self.rate_ok():
+            return self.json_response(429, {"error":"Too many requests; wait one minute"})
+        live_prefix = "/api/live/orders/"
+        if self.path.startswith(live_prefix):
+            return self.json_response(423, {
+                "error": "Kalshi order-record access and cancellation are disabled for this project workflow.",
+                "execution_allowed": False,
+                "account_records_accessed": False,
+            })
+        prefix = "/api/demo/orders/"
+        if self.path.startswith(prefix):
+            return self.json_response(423, {
+                "error": "Demo order reads and cancellations are disabled for this project workflow.",
+                "orders_cancelled": False,
+                "execution_allowed": False,
+            })
+        if not self.path.startswith(prefix):
+            return self.json_response(404, {"error":"Not found"})
+        parsed = urllib.parse.urlsplit(self.path)
+        order_id = urllib.parse.unquote(parsed.path[len(prefix):])
+        ticker = urllib.parse.parse_qs(parsed.query).get("market_ticker", [""])[0]
+        try:
+            result = KalshiDemoClient().cancel_order(order_id, ticker)
+            return self.json_response(200, {"environment":"demo", "real_money":False, "result":result})
+        except ValueError as exc:
+            return self.json_response(400, {"error":str(exc)})
+        except Exception as exc:
+            print("kalshi_demo_cancel_error", type(exc).__name__)
+            return self.json_response(502, {"error":"Demo cancel request failed; verify order ID and Demo authentication."})
+
+    def log_message(self, fmt, *args):
+        print("http", self.address_string(), fmt % args)
+
+def start_demo_reconciliation_worker():
+    """Reconcile existing Demo orders independently of whether new automation is enabled."""
+    if not os.environ.get("LIVE_RISK_DB", "").startswith(("postgres://", "postgresql://")):
+        return
+    def worker():
+        while True:
+            try:
+                result = reconcile_demo_orders()
+                if result.get("reconciled"):
+                    print("demo_reconciliation", json.dumps({
+                        "status": result.get("status"),
+                        "reconciled": result.get("reconciled"),
+                    }))
+            except Exception as exc:
+                print("demo_reconciliation_error", type(exc).__name__)
+            time.sleep(60)
+    threading.Thread(target=worker, name="demo-order-reconciliation", daemon=True).start()
+
+
+def start_demo_hourly_scheduler():
+    """Run the Demo-only BTC workflow on each 15-minute UTC boundary when enabled."""
+    if os.environ.get("DEMO_AUTO_TRADING_ENABLED") != "1":
+        return
+    def worker():
+        while True:
+            time.sleep(seconds_until_next_quarter_hour())
+            try:
+                result = run_demo_prediction_order()
+                print("demo_quarter_hour_workflow", json.dumps({
+                    "status": result.get("status"),
+                    "ticker": result.get("ticker"),
+                    "outcome": result.get("outcome"),
+                    "order_id": result.get("order_id"),
+                    "real_orders_sent": False,
+                }))
+            except Exception as exc:
+                print("demo_quarter_hour_workflow_error", type(exc).__name__)
+    threading.Thread(target=worker, name="demo-quarter-hour-predict-order", daemon=True).start()
+
+
+if __name__ == "__main__":
+    # Keep the independent public BTC spot collector running on its own schedule.
+    start_independent_public_btc_collector()
+
+    # Build the existing point-in-time BTC validation dataset from read-only
+    # public CF-BRTI predictions/order-book snapshots and official public
+    # KXBTC15M settlement outcomes. These collectors do not access account
+    # records or submit exchange orders. Paper lifecycle records remain separate.
+    start_official_settlement_collector()
+    start_quarter_hour_observation_collector()
+
+    # The existing Production runner self-disables unless explicitly configured.
+    # Its readiness provider remains fail-closed; it cannot submit orders unless
+    # every existing lifecycle, validation, and risk gate independently passes.
+    start_live_hourly_scheduler(production_readiness_snapshot)
+
+    # Demo execution remains disabled in this service.
+    port = int(os.environ.get("PORT", "10000"))
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()        self.send(200, page)
 
     def do_POST(self):
         if not self.authorized():

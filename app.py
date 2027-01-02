@@ -560,7 +560,6 @@ class Handler(BaseHTTPRequestHandler):
         restricted_get_paths = {
             "/api/markets", "/api/btc/prediction-test",
             "/api/btc/independent-prediction", "/api/btc/reference-benchmark",
-            "/api/btc/official-settlements/status",
             "/api/account/status", "/api/account/reconciliation",
             "/api/demo/status", "/api/demo/auto/reconcile",
             "/api/demo/markets", "/api/demo/orders",
@@ -674,6 +673,17 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 print("btc_storage_status_error", type(exc).__name__)
                 return self.json_response(503, {"status": "STORAGE_STATUS_UNAVAILABLE", "execution_allowed": False})
+        if self.path == "/api/btc/official-settlements/status":
+            try:
+                from btc_official_settlements import settlement_import_status
+                return self.json_response(200, settlement_import_status())
+            except Exception as exc:
+                print("btc_official_settlements_status_error", type(exc).__name__)
+                return self.json_response(503, {
+                    "status": "OFFICIAL_SETTLEMENT_STATUS_UNAVAILABLE",
+                    "official_settlements": 0,
+                    "execution_allowed": False,
+                })
         if self.path == "/api/btc/validation/status":
             try:
                 from btc_validation import validation_status
